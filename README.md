@@ -1,35 +1,32 @@
 # nacos-kong-sync
 
-把 Nacos 上注册的实例,同步成 Kong 的 Upstream 和 Targets。Service 和 Route 不归它管。
+把 Nacos 上的服务实例同步成 Kong 的 Upstream 和 Targets。
 
-这是一个独立的控制面服务:不在请求路径上,组件挂了流量照走;它只通过 Kong Admin API 写 Upstream 和 Target,不往 Nacos 写任何东西。
+- 设计方案:[docs/design.md](docs/design.md)(Java 版,20 节 + 附录)
+- 状态:第一阶段「实测」进行中,实测记录写在 `docs/probes/`
 
-## 文档
+## 这是什么
 
-- [docs/design.md](docs/design.md) —— 完整设计方案。第 0 节是一页结论,第 21 节是还待拍板的事,附录 A 是证据清单(哪些读过源码、哪些是实测、哪些只是推断)。
+一个独立运行的服务。你通过它的管理 API 登记 Nacos 注册中心、Kong 集群和订阅,它把订阅服务的可用实例写成 Kong 的 Upstream 和 Targets。
+
+- 只写 Upstream 和 Targets。Service、Route 仍然由原来的流程管理。
+- Nacos 1.x、2.x、3.x 同时接入:2.x/3.x 用官方 Java 客户端收「变了」的信号,实例列表每次用 HTTP 现拉;1.x 只有 HTTP 轮询。
+- 组件自带管理 API(API Key 鉴权)和 SQLite 存储,一个实例集中管多个 Kong 集群。
+- 组件挂了不影响流量:Kong 保留最后一刻的 targets。
 
 ## 技术栈
 
-Java 21 · Spring Boot 4 · Maven · SQLite
+Java 21 · Spring Boot 4 · Maven · SQLite(spring-jdbc)· Micrometer · JUnit 5 · Testcontainers
 
-## 现在做到哪
-
-| 阶段 | 内容 | 状态 |
-| --- | --- | --- |
-| P0 | 实测(第 16.1 节的 5 项)+ 骨架 + 一个最小闭环 | 进行中 |
-| P1 | 同步引擎:拉期望、拉实际、比较、写 | 未开始 |
-| P2 | 管理 API、SQLite、凭据、只读模式 | 未开始 |
-| P3 | 推送通道、版本探测、鉴权、宽限期 | 未开始 |
-| P4 | 端到端测试、上线流程、告警、镜像 | 未开始 |
-
-## 跑起来(还没写完)
+## 怎么跑(开发中)
 
 ```bash
-mvn -q spring-boot:run
+mvn verify          # 编译 + 测试 + 覆盖率门禁
+mvn spring-boot:run # 启动(管理 API 默认 :8080)
 ```
 
-配置项见设计文档第 15.1 节。
+环境变量:`NKS_API_KEY`(必填)、`NKS_LISTEN`(默认 `:8080`)、`NKS_DATA_DIR`(默认 `./data`)、`NKS_SECRET_DIR`、`NKS_LOG_LEVEL`。
 
 ## 许可
 
-Apache-2.0
+Apache-2.0,见 [LICENSE](LICENSE)。仓库里只放通用代码,不放任何集群地址、账号或内部域名。

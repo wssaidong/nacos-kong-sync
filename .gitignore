@@ -1,23 +1,22 @@
+# Build output
 target/
-!.mvn/wrapper/maven-wrapper.jar
-*.class
-*.jar
-!.mvn/wrapper/maven-wrapper.jar
+build/
+out/
 
+# IDE
 .idea/
 *.iml
-*.ipr
-*.iws
 .vscode/
 .settings/
 .classpath
 .project
 
+# Local data (SQLite, Nacos client cache/logs)
 data/
 *.db
 *.db-shm
 *.db-wal
-secrets/
 logs/
-.env
+
+# OS
 .DS_Store
