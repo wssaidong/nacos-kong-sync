@@ -306,13 +306,32 @@ POST /api/v1/subscriptions
 | 3.x | `GET <context_path>/v3/client/ns/instance/list?namespaceId=…&groupName=…&serviceName=…` | `{"code": 0, "message": "success", "data": [ …实例… ]}` |
 
 - 为什么分两条路:v1、v2 的命名接口在 Nacos 3.0 和 3.1 还在,3.2.0 起从源码里删掉了。v3 client 的这条接口从 3.0.0 起每个 3.x 版本都有。
-- 三个版本都按主端口(默认 8848)加 `context_path` 请求。3.x 的这条接口在不在主端口上,实测确认。
-- `serviceName` 的写法:1.x、2.x 传 `分组名@@服务名`;3.x 传纯服务名,分组放在 `groupName`。1.x、2.x 的写法是按源码推断的,实测时确认。
+- 三个版本都按主端口(默认 8848)加 `context_path` 请求。**已实测:3.x 的 v3 client 接口就在主端口上**(无 token 返回 403,不是 404)。
+- `serviceName` 的写法:1.x、2.x 传 `分组名@@服务名`;3.x 传纯服务名,分组放在 `groupName`。**2.5.5 已实测**:传 `serviceName=demo&groupName=DEFAULT_GROUP` 可用,返回里的 `name` 是 `DEFAULT_GROUP@@demo` 形式;1.x 未测。
 - 3.x 的这条接口按源码注释不返回 `enabled=false` 的实例。组件这边照样过滤。
 - 不传 `udpPort`。1.x 和 2.x 上传了,组件会被登记成 UDP 订阅者。
 - 不依赖 `healthyOnly`,过滤在组件这边做。原因见第 8 节「保护阈值」。
 - 鉴权:开了鉴权,先 `POST <context_path>/v1/auth/users/login`,表单参数 `username`、`password`,返回里的 `accessToken` 就是 token。之后每个请求带请求头 `accessToken`。鉴权失败是 HTTP 403,收到 403 就重新登录一次再试。token 只放内存,不落盘。
 - `addresses` 有多个时,一个连不上换下一个。
+
+**2026-11-30 实测(真实容器 2.5.5 与 3.3.1,原始记录见 `docs/evidence/nacos-versions-2.5.5-vs-3.3.1.md`)**
+
+| 路径 | 2.5.5 | 3.3.1 |
+| --- | --- | --- |
+| `/nacos/v1/ns/instance/list` | 200,老格式 `{name, groupName, hosts:[…]}` | **501**(接口已删) |
+| `/nacos/v2/ns/instance/list` | 200,`{code:0, message, data:{…}}` | **404** |
+| `/nacos/v3/client/ns/instance/list` | 404 | 存在(无 token → **403** `access denied`) |
+| `/nacos/v3/client/ns/service/list` | 404 | **501**(3.x 的服务列表不在这个路径) |
+| `/nacos/v3/auth/user/login` | 404 | 存在 |
+
+四条结论:
+
+1. **版本探测要认 403**。设计里原来写的「请求一次 v3 client 接口,返回 404 就是 1.x 或 2.x」不够——3.x 在没有 token 时返回的是 403。完整顺序:试 v3 client → 200 或 403 = 3.x;404 → 试 v2 → 200 = 2.x;404 → 按 1.x 走 v1。
+2. **3.x 默认开鉴权**。3.3.1 的 `application.properties` 里 `nacos.core.auth.enabled=true`、`admin.enabled=true`、`console.enabled=true` 都是没注释掉的默认值。部署文档必须写清楚:3.x 的注册中心默认就需要账号密码。
+3. **3.x 的容器必须设 `NACOS_AUTH_TOKEN`(base64)**,不设启动脚本直接 exit 255。这是 Nacos 自己的启动参数,和组件无关,但第一次部署一定会撞上。
+4. **3.x 的 schema 里没有默认用户**,得先建账号;组件侧拿不到现成的 `nacos/nacos`。这一条同时影响实测阶段:3.x 容器起来之后得先建用户才能测鉴权路径。
+
+另外一条对 `empty_grace_sec` 有影响的实测:**2.x 对「服务不存在」返回 200 + `hosts: []`**,和「服务存在但没有实例」在 HTTP 层长得一样。所以空实例只能靠二次确认(等 5 秒再拉)+ grace 期判断,不能靠状态码区分。
 
 **Java 客户端(nacos-client)怎么用,以及核对过的坑**
 
@@ -395,6 +414,24 @@ POST /api/v1/subscriptions
 - 不带请求体的 GET、DELETE 不要加 `Content-Type: application/json`,Kong 会返回 500。
 - 多节点的 Kong(DB 模式):写入在接到请求的那个节点立即生效,其它节点靠集群事件同步。
 - upstream 名必须是合法主机名:不能是 IP,不能带端口,每一段不能以 `-` 结尾。标签里不能有逗号和斜杠。
+
+**Kong 数据面实测(3.0.1,2026-11-30,原始记录见 `docs/evidence/kong-dataplane-3.0.1.md`)**
+
+| 场景 | 实测结果 |
+| --- | --- |
+| 新增 target 后多久开始接流量 | **36–52ms**(1–2 个请求就打到) |
+| `PATCH weight=0` | **立刻不再接流量**,没有优雅摘流(150 个请求 / 1.9s,一次都没中) |
+| `DELETE` target | **立刻不再接流量**,没有优雅摘流(150 个请求 / 1.8s,一次都没中) |
+| upstream 下一个 target 都没有 | 数据面 **503** `failure to get a peer from the ring-balancer` |
+| 新建 route 后立刻请求 | 偶发 **404** `no Route matched`(路由器缓存重建有延迟) |
+
+三条对设计的影响:
+
+1. **下线用 `PATCH weight=0`,不能「再追加一条权重 0 的记录」** —— 后者在 Kong 3.x 直接 409。
+2. **组件不做优雅摘流**:weight 0 和 DELETE 都不等在途请求结束。要「先摘后等再删」得自己排两步(先 PATCH weight=0 → 等 `drain` → 再 DELETE)。
+3. **「实例全空」不是内部问题**:upstream 下一个 target 都没有,数据面就是 503。所以「马上摘」这个选项会真的把服务打成 503,默认取「等 5 分钟再摘」是有实测依据的。
+
+`weight=0` 和 `DELETE` 在 3.x 上流量行为等价(都立刻停流量),差别在状态:权重 0 的记录留在 target 列表里,直到有人删它;DELETE 会把记录删掉。本版选权重 0 的理由是 2.x 兼容(2.x 删掉最新一条后更早的记录会重新生效),取舍记在附录 A「实例下线」。
 
 **归属**
 
@@ -605,9 +642,9 @@ public interface KongGateway {
 | 类别 | 涉及哪些结论 |
 | --- | --- |
 | 我读过源码 | Kong 3.0.1 和 3.9.0 的迁移脚本、`kong/db/dao/targets.lua`、`kong/api/routes/upstreams.lua`、自带的测试、`kong/tools/utils.lua` 的主机名规则;Nacos 服务端 3.0.0 到 3.3.1 的目录和接口;`nacos-client` 3.3.1 和 2.5.5 的 `ServiceInfoHolder`、`NamingClientProxyDelegate`、`SecurityProxy`、`NacosClientAuthServiceImpl`、`HttpLoginProcessor`、`NamingGrpcClientProxy`、`NamingGrpcRedoService`、`CacheDirUtil`、`NacosLogging` |
-| 别人实测过 | Bug 调查在一次性容器(Kong 3.0.1 和 3.9.2)上测的:重复 POST 返回 409,分页大小,PATCH 只传权重返回 200,DELETE 返回 204。我没有重复测 |
-| 只是推断,没测过 | Kong 2.x 的行为(源码分析员读了 2.8.1 的源码);2.x 上 DELETE 后旧记录重新生效;多节点同步延迟;写入到代理生效的延迟;Nacos 1.x、2.x 上 `serviceName` 的 `分组名@@服务名` 写法;3.x 的 v3 client 接口是否在主端口上 |
-| 完全没跑过 | Nacos 这边一条都没在真实的 Nacos 上跑过(源码结论之外,行为全部待实测) |
+| 别人实测过 | Bug 调查在一次性容器上测的:Kong 3.0.1 和 3.9.2 的管理面规则(重复 POST 409、分页大小、PATCH 只传权重 200、DELETE 204、权重 0–65535、GET/DELETE 带错 Content-Type 500);Kong 3.0.1 的数据面行为(新增 target 36–52ms 生效、weight 0 与 DELETE 都立刻停流量、无 target 时 503、新建 route 偶发 404);Nacos 2.5.5 与 3.3.1 的实例/服务/登录接口路径与返回结构、3.x 默认开鉴权、3.x 必须设 `NACOS_AUTH_TOKEN`、3.x 没有默认用户、2.x 对不存在的服务返回 200 + `hosts: []` |
+| 只是推断,没测过 | Kong 2.x 的行为(源码分析员读了 2.8.1 的源码);2.x 上 DELETE 后旧记录重新生效;多节点同步延迟;Nacos 1.x 的 `serviceName` 写法;3.x 上服务列表接口的真实路径(试过 `/nacos/v3/client/ns/service/list`,是 501) |
+| 完全没跑过 | Nacos 1.x 的任何行为(本机拉不到 1.x 镜像);`nacos-client` 3.3.x 连 2.x / 3.x 服务端的推送回调与断线恢复;保护阈值在真实服务端上的表现 |
 
 ## 20. 还要你定的
 
@@ -670,7 +707,7 @@ public interface KongGateway {
 | `docs/design.md`(本文件) | CCode | **开工依据**。owner 在群里收到的那一版(Java),第 14 节带八项实测清单,附录 A 是开工记录 |
 | `docs/design-full-2026-11-30.md` | 源码分析员合并群里的四份方案 | **完整参考**。多了故障分析、容量与性能、上线运维流程、需求追溯、证据清单和名词表;主体沿用更早的 Go 修订版并翻成 Java |
 
-两版的核心结论一致:只写 Upstream + Targets;期望 = `healthy` 且 `enabled` 且权重大于 0;新地址 POST、权重变化用 PATCH、下线用 DELETE(都按列表里的 `id` 操作);空结果先复查再按宽限期摘;只写有差异的;拉取失败不动 Kong。**冲突以本文件为准**;源码核对结论看 `docs/verified-facts.md`,实测结论看 `probes/`。
+两版的核心结论一致:只写 Upstream + Targets;期望 = `healthy` 且 `enabled` 且权重大于 0;新地址 POST、权重变化用 PATCH、下线用 DELETE(都按列表里的 `id` 操作);空结果先复查再按宽限期摘;只写有差异的;拉取失败不动 Kong。**冲突以本文件为准**;源码核对结论看 `docs/verified-facts.md`,实测结论看 `probes/`(阶段一)和 `docs/evidence/`(开工前的两组独立实测)。
 
 逐条差异与取舍(实现阶段按这一栏做):
 
@@ -681,6 +718,6 @@ public interface KongGateway {
 | upstream 什么时候建 | 拉实际时发现没有就先建 | 第一个 target 要加时才建 | **采纳 design-full**:服务名写错时不会留下空 upstream |
 | Kong 返回 401 / 403 | 没单独规定(按一般失败退避重试) | 这个集群停写 60 秒再试并告警 | **采纳 design-full**:鉴权问题重试没用,等 60 秒再试 |
 | 只读模式 | 第一批不做 | 按 Kong 集群的 `readonly` 开关,状态接口列出待写变更 | **采纳,但排到第三阶段**:要 `kong_clusters` 字段,和管理面一起做;Kong 客户端层先留接口 |
-| 版本探测 | 一次 v3 client 接口,404 就是 1.x 或 2.x | 两步:v3 接口在不在 + gRPC 端口连不连 | **采纳 design-full**:1.x 只能轮询,通道不同,探测规则要能分开 1.x 和 2.x |
+| 版本探测 | 一次 v3 client 接口,404 就是 1.x 或 2.x | v3 → v2 → v1 逐级试 | **采纳 design-full,并按实测修正**:3.x 无 token 时返回的是 **403** 不是 404,所以规则是「试 v3 client → 200 或 403 = 3.x;404 → 试 v2 → 200 = 2.x;404 → 按 1.x 走 v1」。实测记录见 `docs/evidence/nacos-versions-2.5.5-vs-3.3.1.md` |
 | 撞名 | 归属冲突返回 409 | 同样 409 | 一致,不用改 |
 | 写 target 的顺序 | 先按 `id` PATCH,地址不在列表里才 POST;POST 409 就重读列表再走一遍 | 同样 | 一致,不用改 |
