@@ -526,7 +526,7 @@ POST /api/v1/subscriptions
 **部署**:
 
 - 一个 jar 或一个镜像,加一个数据卷(放 SQLite 和客户端缓存目录)。
-- 配置全走环境变量:`NKS_API_KEY`(必填)、`NKS_LISTEN`(默认 `:8080`)、`NKS_DATA_DIR`(默认 `./data`)、`NKS_SECRET_DIR`、`NKS_LOG_LEVEL`。
+- 配置全走环境变量:`NKS_API_KEY`(必填)、`NKS_LISTEN`(默认 `:8080`)、`NKS_DATA_DIR`(默认 `./data`)、`NKS_SECRET_DIR`、`NKS_LIST_TTL_SEC`(拉 Kong 列表结果的缓存,默认 60 秒)、`NKS_LOG_LEVEL`。
 - 另有两个 JVM 系统属性要设:`JM.SNAPSHOT.PATH` 指到数据目录(客户端缓存),`nacos.logging.default.config.enabled` 按需要(默认走应用日志,不用改)。
 - 第一批单副本。
 - 换凭据:放在凭据目录文件里的,下一轮对账自动用新的;放在环境变量里的,要重启进程。
