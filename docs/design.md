@@ -40,7 +40,7 @@
 | 注册中心 | 一个 Nacos 集群 |
 | Kong 集群 | 一套 Kong 的 Admin API 入口 |
 | 订阅 | 一条同步规则:把某个注册中心里某些服务的实例,同步到某个 Kong 集群 |
-| 期望 | Nacos 上某个服务当前可以上线的实例:`healthy`、`enabled` 都是 true,权重大于 0 |
+| 期望 | Nacos 上某个服务当前可以上线的实例:`healthy` 为 true、权重大于 0(列表接口不返回 `enabled=false` 的实例,不用再按 `enabled` 过滤,见第 9 节) |
 | 实际 | Kong 上某个 upstream 当前在线的 target |
 | 对账 | 比较期望和实际,把实际改成期望 |
 | 同步器 | 负责一条订阅的后台任务 |
@@ -63,7 +63,7 @@
 - 不做管理界面、不做 YAML 导入导出。
 - 不做多副本、不做通配符订阅、不做一份订阅写多个 Kong 集群。
 - 不合并多个 Nacos 里同名服务的实例。
-- 不做实例全部不健康就摘光 target(理由见第 8 节「保护阈值」)。
+- 不做「实例全部不健康也保留 target」的额外保护:保留与否看 Nacos 服务有没有设保护阈值,组件只按接口返回的 `healthy` 算(理由见第 8 节「保护阈值」)。
 - 不支持 Kong 2.x:第一批只支持 3.x(理由见第 10 节)。
 
 ## 3. 需求
@@ -75,7 +75,7 @@
 | F1 | 登记、修改、删除 Kong 集群 | 新增时连一次 Admin API 并记下版本;不是 3.x 拒绝登记 |
 | F2 | 登记、修改、删除 Nacos 注册中心 | 新增时探测版本,并用一次真实查询验凭据 |
 | F3 | 新增、修改、停用、删除订阅 | 订阅里可列多个服务,每个服务可指定 upstream 名 |
-| F4 | 实例变化同步到 Kong | 新实例 1 秒内出现;下线 1 秒内摘除(1.x 在轮询周期内) |
+| F4 | 实例变化同步到 Kong | 管理面 1 秒内看到变化;下线 1 秒内摘除(1.x 在轮询周期内)。数据面接流量的延迟另算:阶段一实测 0.1–3.6 秒 |
 | F5 | 权重同步 | Nacos 权重 × 100 写入 Kong target |
 | F6 | 自动命名 | 默认 `nacos.<注册中心>.<namespace>[.<group>].<服务名>` |
 | F7 | 接管已有 upstream | 必须显式声明 `adopt_existing` |
@@ -121,7 +121,7 @@ nacos-kong-sync 内部(Spring Boot)
 | 订阅管理器 | 读出库里的订阅,启停对应的同步器 | 配置变更只重启受影响的那条订阅 |
 | 同步器 | 一条订阅一个。收到信号或到时间就按服务做一轮:拉期望、拉实际、比较、写 Kong | 同一个服务同一时间只跑一轮 |
 | Nacos 客户端 | 通知(SDK)+ 拉实例(HTTP,自己写) | 不用 SDK 缓存 |
-| Kong 客户端 | 查、建、改 upstream;查 target;新增 target;改 target 权重 | 六个调用,自己封装 |
+| Kong 客户端 | 查、建、改 upstream;查 target;新增、改、删 target | 几个调用,自己封装 |
 | 存储 | SQLite,三类配置各一张表 | WAL 模式 |
 
 **部署视图**:一个进程 + 一个数据卷(放 SQLite 文件和 SDK 缓存目录)。第一批单副本。
@@ -135,7 +135,7 @@ nacos-kong-sync 内部(Spring Boot)
 | 构建 | Maven 3.9 + Maven Wrapper | `mvn verify` 一条命令跑完测试和门禁 |
 | Nacos 变化通知 | `com.alibaba.nacos:nacos-client`(只用 `NamingService` 订阅) | 只当「变了」的信号。实例不走它 |
 | Nacos 实例列表 | 自己用 `RestClient` 写 HTTP 调用 | 按注册中心版本走两条路,见第 9 节 |
-| Kong | 自己用 `RestClient` 封装 Admin API | 一共六个调用,不值得引 SDK |
+| Kong | 自己用 `RestClient` 封装 Admin API | 一共几个调用,不值得引 SDK |
 | JSON | Jackson(Spring Boot 自带) | |
 | 存储 | `org.xerial:sqlite-jdbc` + `spring-jdbc`(`JdbcTemplate`) | 纯 Java,不用 CGO。WAL 模式。表结构用编号 SQL 脚本自建迁移器(见下) |
 | 调度 | Spring `TaskScheduler` + 虚拟线程 | 对账是阻塞 IO,虚拟线程合适 |
@@ -151,7 +151,7 @@ nacos-kong-sync 内部(Spring Boot)
 | 方案 | 为什么不选 |
 | --- | --- |
 | Nacos 官方 Java SDK 查实例 | 它的查询读的是订阅缓存,不是实时列表。要「每次现拉」只能自己发 HTTP |
-| Kong 官方 Java SDK | 要的调用只有六个,自己封装更好控制错误语义(409/404 的处理) |
+| Kong 官方 Java SDK | 要的调用只有几个,自己封装更好控制错误语义(409/404 的处理) |
 | Postgres | 第一批单副本,SQLite 够用。备份就是拷一个文件 |
 | gRPC 全量实现(Nacos 侧) | 通知只当信号,HTTP 现拉更简单也更准。多一个 gRPC 依赖不值得 |
 
@@ -239,8 +239,8 @@ POST /api/v1/subscriptions
 1. 触发,三种来源之一:Nacos 推送(带服务名)、到了对账时间、有人调了 `POST /sync`。触发只是把服务名放进待处理集合。
 2. 合并:等 500ms。这期间同一个服务的多次触发只做一轮。
 3. 读凭据。读不到就把订阅标成 `unconfigured`,这一轮结束。
-4. 拉期望:一次 HTTP 请求。只留 `healthy`、`enabled` 都为 true 且权重大于 0 的实例,权重按第 6 节的规则换算。
-5. 拉实际:upstream 不存在就先新建(规则见第 10 节)。然后 `GET /upstreams/{u}/targets`,分页拉全,得到「地址 → 权重」。本组件不写权重 0,离线的地址直接删记录。
+4. 拉期望:一次 HTTP 请求。只留 `healthy` 为 true 且权重大于 0 的实例(`enabled=false` 的实例列表接口根本不返回),权重按第 6 节的规则换算。
+5. 拉实际:upstream 不存在、期望又不是空,就先新建(规则见第 10 节);期望是空就不建。然后 `GET /upstreams/{u}/targets`,分页拉全,得到「地址 → 权重」。本组件不写权重 0,离线的地址直接删记录。
 6. 比较,先加后减:
    - 期望里有、实际里没有:POST 这个地址,带权重。
    - 两边都有、权重不一样:PATCH 这个地址的权重。实际里的权重是 0(别人手工设的)也算不一样。
@@ -257,12 +257,16 @@ POST /api/v1/subscriptions
 - 等待期间拉到非空,计时作废。拉失败按失败处理,不动 Kong,计时不变。
 - Kong 上本来就没有 target(比如名字写错,或者服务还没部署):没有东西可摘,只把状态记为 `empty`。
 
-**保护阈值**(Nacos 自己的规则)
+**保护阈值**(Nacos 自己的规则,别当保证用)
 
-- 每个服务在 Nacos 上有一个保护阈值(`protectThreshold`)。健康实例的占比不大于它时,Nacos 把所有实例都标成「健康」返回。默认值是 0,也就是没有一个实例健康时触发。
-- 所以实例全部不健康时,组件拉到的是「全部健康」,target 不会被摘。所有 Nacos 客户端看到的都是这样,不是本组件能改的。
-- 因此「期望为空」只有两种情况:服务没有实例,或者实例全部被禁用(`enabled=false`)或权重不大于 0。
-- 第一批按这个规则走。「全部不健康就摘光」放第二批。
+- 每个服务在 Nacos 上有一个保护阈值(`protectThreshold`)。健康实例的占比不大于它时,Nacos 把所有实例都标成「健康」返回。
+- **但阈值只对显式建过的服务生效**:实例注册时隐式建出来的服务没有这项配置,阈值不起作用,实例全部不健康时接口照实返回 `healthy=false`。
+- 所以不能假设「实例全部不健康,target 不会被摘」。真实行为分两种:
+  - 显式建过、设了阈值的服务:接口返回「全部健康」,target 不摘。
+  - 没设阈值的服务:期望变空,走下面的复查 + `empty_grace_sec`,到期摘除,状态 `drained`。
+- 3.x 的 v3 client 接口没有 `reachProtectionThreshold` 参数(源码核对);`healthyOnly` 也不用,过滤全在组件这边做。
+- 状态的 `reason` 要写清空的原因:`no_instances`(一个实例都没有)、`all_unhealthy`(实例在但都不健康)、`all_disabled`(权重不大于 0)。三种原因进宽限期时都告警,不能等 300 秒后才发现要摘空。
+- 想「全不健康也保留 target」,放第二批加一个显式开关。
 
 **1.x 的订阅**
 
@@ -278,6 +282,7 @@ POST /api/v1/subscriptions
 | SDK 的回调只把服务名放进待处理集合,不做别的,并且自己 catch 住异常 | 回调跑在 SDK 自己的线程里,抛出去会打断 SDK 的事件分发 |
 | 先加后减 | 换实例的瞬间不至于没有可用的 target |
 | 一个 upstream 在一个 Kong 集群里只归一条订阅 | 两条订阅同时写一个 upstream 会互相覆盖 |
+| 同一个服务连续 5 轮对账都写了 Kong | 通常是有别的工具或人在写同一个 upstream,或者 Nacos 实例列表在抖。记一条漂移并告警,只告警,不改行为 |
 | 订阅里去掉一个服务时,要真的退订 | Java 客户端支持退订(见第 9 节);退订后这个服务不再有推送。一个(注册中心, namespace)上的服务全部去掉时,才关掉这个客户端 |
 | 客户端要收到空列表的推送 | 默认 `namingPushEmptyProtection=false`,空列表也会发事件(见第 9 节),正好是我们要的信号。不要改成 true |
 | 客户端的缓存目录指到数据目录 | 容器里 `${user.home}/nacos/...` 可能不可写 |
@@ -308,9 +313,10 @@ POST /api/v1/subscriptions
 - 为什么分两条路:v1、v2 的命名接口在 Nacos 3.0 和 3.1 还在,3.2.0 起从源码里删掉了。v3 client 的这条接口从 3.0.0 起每个 3.x 版本都有。
 - 三个版本都按主端口(默认 8848)加 `context_path` 请求。**已实测:3.x 的 v3 client 接口就在主端口上**(无 token 返回 403,不是 404)。
 - `serviceName` 的写法:1.x、2.x 传 `分组名@@服务名`;3.x 传纯服务名,分组放在 `groupName`。**2.5.5 已实测**:传 `serviceName=demo&groupName=DEFAULT_GROUP` 可用,返回里的 `name` 是 `DEFAULT_GROUP@@demo` 形式;1.x 未测。
-- 3.x 的这条接口按源码注释不返回 `enabled=false` 的实例。组件这边照样过滤。
+- 三个版本的列表接口都不返回 `enabled=false` 的实例(1.4.8、2.5.5、3.3.1 源码核对,2.5.5 / 3.3.1 实测),所以 `enabled` 实际不用过滤,保留判断只为防御。
+- 标签选择器(LabelSelector)不认:组件按服务名拉这个服务的全部实例,不看服务上配的标签选择器(源码推断,未实测)。
 - 不传 `udpPort`。1.x 和 2.x 上传了,组件会被登记成 UDP 订阅者。
-- 不依赖 `healthyOnly`,过滤在组件这边做。原因见第 8 节「保护阈值」。
+- 不依赖 `healthyOnly`,过滤在组件这边做;v3 client 接口也没有对应的 `reachProtectionThreshold` 参数(源码核对)。原因见第 8 节「保护阈值」。
 - 鉴权:开了鉴权,先 `POST <context_path>/v1/auth/users/login`,表单参数 `username`、`password`,返回里的 `accessToken` 就是 token。之后每个请求带请求头 `accessToken`。鉴权失败是 HTTP 403,收到 403 就重新登录一次再试。token 只放内存,不落盘。
 - `addresses` 有多个时,一个连不上换下一个。
 
@@ -326,12 +332,14 @@ POST /api/v1/subscriptions
 
 四条结论:
 
-1. **版本探测要认 403**。设计里原来写的「请求一次 v3 client 接口,返回 404 就是 1.x 或 2.x」不够——3.x 在没有 token 时返回的是 403。完整顺序:试 v3 client → 200 或 403 = 3.x;404 → 试 v2 → 200 = 2.x;404 → 按 1.x 走 v1。
+1. **版本探测要认 403**。设计里原来写的「请求一次 v3 client 接口,返回 404 就是 1.x 或 2.x」不够——3.x 在没有 token 时返回的是 403。完整顺序:试 v3 client → 200 或 403 = 3.x;404 → 试 v2 列表 → 200 = 2.x,**403 也是 2.x**(开了鉴权、请求没带 token);404 → 按 1.x 走 v1。
 2. **3.x 默认开鉴权**。3.3.1 的 `application.properties` 里 `nacos.core.auth.enabled=true`、`admin.enabled=true`、`console.enabled=true` 都是没注释掉的默认值。部署文档必须写清楚:3.x 的注册中心默认就需要账号密码。
 3. **3.x 的容器必须设 `NACOS_AUTH_TOKEN`(base64)**,不设启动脚本直接 exit 255。这是 Nacos 自己的启动参数,和组件无关,但第一次部署一定会撞上。
 4. **3.x 的 schema 里没有默认用户**,得先建账号;组件侧拿不到现成的 `nacos/nacos`。这一条同时影响实测阶段:3.x 容器起来之后得先建用户才能测鉴权路径。
 
 另外一条对 `empty_grace_sec` 有影响的实测:**2.x 对「服务不存在」返回 200 + `hosts: []`**,和「服务存在但没有实例」在 HTTP 层长得一样。所以空实例只能靠二次确认(等 5 秒再拉)+ grace 期判断,不能靠状态码区分。
+
+接口层面的源码核对记录(1.4.8 / 2.5.5 / 3.3.1 的 controller、鉴权过滤器、版本探测规则)另见 `probes/s-01-nacos-instance-list.md`。
 
 **Java 客户端(nacos-client)怎么用,以及核对过的坑**
 
@@ -364,7 +372,7 @@ POST /api/v1/subscriptions
 **通道怎么选**
 
 - `transport` 填了 `push` 或 `poll` 就按它。填 `auto`(默认)看 `version`:2.x、3.x 走 gRPC 通知,1.x 走轮询。
-- `version` 没填就探测,结果写回 `version`。建议的做法:请求一次 v3 client 接口,返回 404 就是 1.x 或 2.x,不是 404 就是 3.x。实测确认后定稿。
+- `version` 没填就探测,结果写回 `version`。规则(已实测定稿):请求一次 v3 client 接口 → 200 或 403 是 3.x;404 再请求一次 v2 列表 → 200 或 403 是 2.x;404 按 1.x 走 v1。探测错只影响时延和通道:填成 3.x 而实际是 2.x,拉实例 404,状态 `error`,不会写 Kong;填成 1.x 而实际是 2.x,走轮询,慢一点,结果一样。
 - gRPC 连接按(注册中心, namespace)共用一个 SDK 客户端,`addresses` 传给它。不同注册中心不共用连接。
 - 一个注册中心或 Kong 集群出问题,只影响挂在它上面的订阅。
 
@@ -381,9 +389,10 @@ POST /api/v1/subscriptions
 
 | 情况 | 动作 |
 | --- | --- |
-| upstream 不存在 | 新建:名字加 `upstream_config`,打标签 `nacos-sync` 和 `nacos-sync:<订阅名>` |
+| upstream 不存在、期望非空 | 新建:名字加 `upstream_config`,打标签 `nacos-sync` 和 `nacos-sync:<订阅名>` |
+| upstream 不存在、期望为空 | 不建。等真的有实例再说(名字写错时不会留下空 upstream) |
 | upstream 是本组件新建的,`upstream_config` 改了 | 改 upstream 配置 |
-| upstream 是接管来的 | 加上本组件的标签,之后只写 target。不改它原来的配置,算法、健康检查都保留 |
+| upstream 是接管来的 | 先 `GET` 读出它现有的 `tags`,合并后 `PATCH` 回去(`PATCH` 的 `tags` 是整体替换,只带自己的标签会把别人打的标签冲掉);之后只写 target。不改它原来的配置,算法、健康检查都保留 |
 | 新地址 | `POST /upstreams/{u}/targets`,带 `target`、`weight` |
 | 改权重 | `PATCH /upstreams/{u}/targets/{id}`,带 `weight` |
 | 实例下线 | `DELETE /upstreams/{u}/targets/{id}`,把这个地址的记录删掉 |
@@ -402,18 +411,28 @@ POST /api/v1/subscriptions
 1. `DELETE /upstreams/{u}/targets/{id}`,`id` 用列表里的。
 2. 返回 404:别人已经删了,当作完成。
 
+**写 Kong 的保护**
+
+| 项 | 规则 | 原因 |
+| --- | --- | --- |
+| 并发 | 每个 Kong 集群最多 4 个并发请求 | 别把 Admin API 压垮 |
+| 超时 | 单个请求 10 秒 | 慢的集群不拖住整个订阅 |
+| 重试 | 连接错误和 5xx 重试一次,4xx 不重试 | 4xx 重试没有意义(409 / 404 走上面的两步重来) |
+| 401、403 | 停写这个集群 60 秒并告警,之后自动再试 | 凭据失效时反复重试只会刷日志,换凭据不用重启 |
+| 限速 | 第一批不做令牌桶 | 一轮只在有差异时写,量很小;压测发现不够再加 |
+
 **Kong 这边的实际行为**
 
-- Kong 3.x 里一个地址只有一条记录。重复 POST 返回 409,PATCH 原地修改,不新增记录;DELETE 把这条记录删掉。删掉之后同一个地址能不能重新 POST,由阶段一实测确认(第 14 节)。
-- Kong 2.x 是追加式的:记录一条条累加,查列表返回每个地址最新的一条;删掉最新一条,更早的记录会重新生效。所以第一批的写法只适用于 3.x,2.x 的接入放第二批(下线要用权重 0)。
+- Kong 3.x 里一个地址只有一条记录。重复 POST 返回 409,PATCH 原地修改,不新增记录;DELETE 把这条记录删掉,之后同一个地址可以重新 POST(201),流量约 0.3–0.4 秒内恢复(阶段一实测)。
+- Kong 2.8.1 上一个地址也只有一条记录,同一地址再 POST 是原地更新(200,不是 409),`DELETE` 是物理删除、删掉之后没有更早的记录生效(实测,见 `docs/evidence/kong-2.8.1-targets.md`)。所以 2.x 不是追加式,`DELETE` 在 2.x 上也能用;第一批只支持 3.x 是范围决定(owner 2026-11-30 定),不是 2.x 下不了线。2.x 真正要补的差异见第 17 节。
 - `GET /upstreams/{u}/targets` 返回每个地址的记录,权重为 0 的也返回,真正生效的是权重大于 0 的。本组件不写权重 0,离线的地址直接删记录。不带 `size` 每页 100 条,`size` 最大 1000,跟着返回的 `next` 翻到空为止。
 - 全局的 `GET /targets` 在 3.x 已经停用,只能查 `GET /upstreams/{u}/targets`。
 - 没有「一次替换全部 target」的接口,只能逐个写。
-- 下线用 DELETE,不用权重 0(owner 2026-11-30 定:第一批只支持 Kong 3.x)。用权重 0 的话,每下线一个地址就多一行,一直留在列表里,实例每换一次 IP 列表就长一行。用 DELETE 之后,列表里就是期望的实例,没有「权重 0 算不算在线」的歧义。原来选权重 0 只是为了兼容 Kong 2.x。
+- 下线用 DELETE,不用权重 0(owner 2026-11-30 定:第一批只支持 Kong 3.x)。用权重 0 的话,每下线一个地址就多一行,一直留在列表里,实例每换一次 IP 列表就长一行。用 DELETE 之后,列表里就是期望的实例,没有「权重 0 算不算在线」的歧义。原来选权重 0 是照 2.x 源码推断「2.x 上 DELETE 会让更早的记录重新生效」;这条在 2.8.1 上实测不成立,保留 DELETE 是因为不留权重 0 的记录,不是因为 2.x。
 - IPv6 地址 Kong 会改写成补零的小写形式。和期望比较之前先归一化,PATCH 和 DELETE 一律用列表里的 `id`。
 - 不带请求体的 GET、DELETE 不要加 `Content-Type: application/json`,Kong 会返回 500。
-- 多节点的 Kong(DB 模式):写入在接到请求的那个节点立即生效,其它节点靠集群事件同步。
-- upstream 名必须是合法主机名:不能是 IP,不能带端口,每一段不能以 `-` 结尾。标签里不能有逗号和斜杠。
+- 多节点的 Kong(DB 模式):写入在接到请求的那个节点立即生效,其它节点靠轮询 `db_update_frequency` 同步,默认 5 秒(源码;未实测多节点)。
+- upstream 名要过 Kong 的 `validate_name`:只用字母、数字、`-`、`.`、`_`(大写、下划线都合法),按点分段,每段不能以 `-` 开头或结尾,除末尾外不能有空段;不能是 IP,不能带端口。标签里不能有逗号和斜杠。
 
 **Kong 数据面实测(3.0.1,2026-11-30,原始记录见 `docs/evidence/kong-dataplane-3.0.1.md`)**
 
@@ -427,11 +446,21 @@ POST /api/v1/subscriptions
 
 三条对设计的影响:
 
-1. **下线用 `PATCH weight=0`,不能「再追加一条权重 0 的记录」** —— 后者在 Kong 3.x 直接 409。
+1. **下线用 `DELETE`**(owner 2026-11-30 定),不「再追加一条权重 0 的记录」——后者在 Kong 3.x 直接 409。
 2. **组件不做优雅摘流**:weight 0 和 DELETE 都不等在途请求结束。要「先摘后等再删」得自己排两步(先 PATCH weight=0 → 等 `drain` → 再 DELETE)。
 3. **「实例全空」不是内部问题**:upstream 下一个 target 都没有,数据面就是 503。所以「马上摘」这个选项会真的把服务打成 503,默认取「等 5 分钟再摘」是有实测依据的。
 
-`weight=0` 和 `DELETE` 在 3.x 上流量行为等价(都立刻停流量),差别在状态:权重 0 的记录留在 target 列表里,直到有人删它;DELETE 会把记录删掉。本版选权重 0 的理由是 2.x 兼容(2.x 删掉最新一条后更早的记录会重新生效),取舍记在附录 A「实例下线」。
+`weight=0` 和 `DELETE` 在 3.x 上流量行为等价(都立刻停流量),差别在状态:权重 0 的记录留在 target 列表里,直到有人删它;DELETE 会把记录删掉。本版用 DELETE:不留记录,也不存在「权重 0 算不算在线」的歧义。原来选权重 0 的唯一理由是 2.x 兼容,2.8.1 实测后不成立。取舍记在附录 A「开工后按 owner 的决定改掉的点」。
+
+**阶段一实测(2026-11-30,Kong 3.0.1 / 3.9.2 容器,各跑一次;amd64 镜像、Rosetta 仿真、机器负载高,数字只看相对关系)**
+
+- 建 upstream 后立刻写 target:两版都是马上生效(3.0.1 171ms、3.9.2 111ms);隔 3 秒再写 target,首次接流量 3.0.1 3305ms、3.9.2 1050ms。**Admin API 返回 201 不等于数据面已经就绪**,所以第 8 节「先加后减」和失败重试都要留着。
+- `PATCH weight` 0↔1:约 0.1 秒生效;`DELETE` 后同地址重新 POST(201),流量约 0.3–0.4 秒恢复。
+- 同地址重复 POST 返回 409;IPv6 地址归一化,要按 `id` 操作(见上)。
+- 一处未定原因的观察:3.0.1 上把全部 target 摘掉后再加 `[::1]:8001`,15 秒内没接流量(3.9.2 上 1177ms)。原因没定,不当设计输入;恢复实测后按 `probes/PROGRESS.md` 补对照(排除容器内 `[::1]` 是否可达、nginx worker 数,按状态码和 error.log 归类)。
+- 结论:第 10 节的写法不用改;但别把「写完就绪」当保证,上线后看第一次真实切换。
+
+记录:原始输出在 `probes/raw/07-kong-301.txt` 和 `probes/raw/07-kong-392.txt`,进度在 `probes/PROGRESS.md`。SQLite 那一项(WAL 一写多读不冲突、kill -9 不丢已提交数据、迁移要先查 `PRAGMA table_info` 再加列)结论是存储层可用、设计不用改,记录在 `probes/08-sqlite.md`。
 
 **归属**
 
@@ -477,19 +506,22 @@ POST /api/v1/subscriptions
 | `nks_last_success_timestamp{subscription, registry}` | 最近一次成功对账的时间。超过 90 秒没更新就该告警 |
 | `nks_subscription_synced{subscription}` | 1 表示期望和实际一致 |
 | `nks_targets{subscription, upstream, side}` | `side="desired"` 是期望实例数,`side="active"` 是 Kong 上在线的 target 数 |
-| `nks_service_state{subscription, upstream, state}` | 每个服务当前的状态,当前状态的值是 1。直接按它告警「有服务是 `empty` 或 `error`」 |
+| `nks_service_state{subscription, upstream, state}` | 每个服务当前的状态,当前状态的值是 1。直接按它告警「有服务是 `empty`、`drained` 或 `error`」 |
 | `nks_kong_request_duration_seconds{kong_cluster, operation}` | 调 Kong Admin API 的耗时 |
 
-服务的 `state` 有六种取值:
+服务的 `state` 有七种取值:
 
 | 取值 | 意义 |
 | --- | --- |
+| `pending` | 刚创建或刚重启,还没有完成第一轮 |
 | `synced` | 期望和实际一致 |
-| `pending` | 有差异,正在写 |
-| `empty` | 期望为空。状态里写明还在等,还是已经摘除 |
+| `empty` | 期望为空,还在宽限期里等。`reason` 写原因:`no_instances` / `all_unhealthy` / `all_disabled` |
+| `drained` | 宽限期到,已经按宽限期把 target 摘掉了 |
 | `error` | 最近一轮对账失败,状态里有错误信息 |
 | `unconfigured` | 凭据没有配置,没有发起连接 |
 | `disabled` | 订阅被停用 |
+
+进 `empty`(开始等宽限期)就告警:等 300 秒后才发现要摘空就太晚了。
 
 **部署**:
 
@@ -501,9 +533,46 @@ POST /api/v1/subscriptions
 
 **组件挂了会怎样**:Kong 保留最后一刻的 targets,已有流量不受影响。实例变化不再反映,直到组件恢复。所以要监控 `nks_last_success_timestamp`。
 
+**容量**(设计值,留一倍余量)
+
+| 项 | 设计值 | 余量后 |
+| --- | --- | --- |
+| Kong 集群 / 注册中心 | 5 / 5 | 10 / 10 |
+| 订阅 | 50 条 | 100 条 |
+| 每条订阅的服务数 / 每个服务的实例数 | 20 / 50 | 40 / 100 |
+| 每个 upstream 的 target 数 | 100 | 200 |
+
+4000 个服务每 30 秒一轮,约每秒 133 轮,无差异时每轮只有 2 个请求;期望集在内存里约 40MB(目标堆 512MB)。三条对策:拉 Kong 列表的结果按 `NKS_LIST_TTL_SEC` 缓存(默认 60 秒),只在有变更怀疑时拉全量;写操作每个集群并发 4;各订阅的定时器错开,每轮之间加随机抖动。压测口径:100 条订阅 × 40 个服务 × 100 个实例,20 个实例同时上下线,看收敛时间以及 Nacos、Kong 的 CPU 和延迟。
+
+**上线步骤**(只读模式排第三阶段,第一轮先用一个测试服务)
+
+1. 部署组件,先不登记任何东西:`/actuator/health` 正常,`/actuator/prometheus` 有输出。
+2. 登记 Kong 集群(新增时会连一次 Admin API),状态里的版本对。
+3. 登记 Nacos 注册中心:版本、通道对,凭据验证通过。
+4. 订阅先只挂一个测试服务,`GET /api/v1/subscriptions/{name}/status` 里能看到期望和实际。
+5. 观察一个完整对账周期(30 秒),没有错误告警。
+6. 剩下的服务按批次加,每批隔一个对账周期,每批之后核对 target 数。
+7. 全部加完再观察一天:没有漂移告警,没有反复摘空。
+
+**回退**
+
+| 级别 | 做什么 | 生效时间 | 影响 |
+| --- | --- | --- | --- |
+| 1 | 停掉组件 | 立即 | 不再写 Kong,Kong 上已有的 targets 保留,流量照走 |
+| 2 | 回退到上一版镜像 | 几分钟 | 配置在 SQLite 里,回退不丢 |
+| 3 | 删掉某条订阅 | 立即 | 那个 upstream 和 targets 保留在 Kong 上,只是没人管了 |
+
+最轻的一级不用改任何配置;第三阶段有了只读开关之后,它会是更轻的一级回退。
+
+**备份和恢复**
+
+- 备份对象:SQLite 文件、凭据目录、镜像版本。
+- 用 `sqlite3 nks.db ".backup backup.db"`;直接拷文件在写入过程中可能拿到不一致的副本。
+- 恢复:停组件 → 换回文件 → 起组件。起来后立即对账一轮,把实际状态修正成期望。
+
 ## 14. 测试与验收
 
-**先做实测**(写正式代码之前)。Kong 这边的行为有源码和别人的实测,Nacos 这边还一条都没跑过。
+**先做实测**(写正式代码之前)。Kong 这边的行为有源码和实测,Nacos 这边只跑过 2.5.5 的冒烟(见下面的进度)。
 
 | 测什么 | 怎么测 | 结果决定什么 |
 | --- | --- | --- |
@@ -513,8 +582,10 @@ POST /api/v1/subscriptions
 | 两条拉实例接口 | 在 v1.4.6、v2.5.5、v3.3.1 上,不鉴权和开鉴权各调一遍:`serviceName` 怎么传,`namespaceId=public` 怎么传,token 过期是不是 403,实例全部不健康时返回什么,服务不存在时返回什么,`enabled=false` 的实例返不返回 | 第 9 节「实例怎么拉」定稿 |
 | Nacos 重启后列表空多久 | 停掉再起一个 Nacos,记录从恢复到实例重新出现的时间 | `empty_grace_sec` 的默认值合不合适 |
 | 版本探测和 1.x | 对三个版本各请求一次 v3 client 接口,看状态码;对 v1.4.6 建 gRPC 客户端,看报什么错、多久失败 | 探测规则 |
-| Kong 的 target 行为 | 本地 Kong 上建一个临时 upstream:DELETE 之后流量多久停、同一地址能否重新 POST(第一批的下线方式,重点);PATCH 改权重;IPv6 地址的写法;写入到代理生效的延迟。测完删除 | 第 10 节最终定稿 |
-| SQLite | WAL 模式下并发读写;进程被杀后重启不丢数据;迁移脚本重复执行不报错 | 存储层可用 |
+| Kong 的 target 行为 | 本地 Kong 上建一个临时 upstream:DELETE 之后流量多久停、同一地址能否重新 POST(第一批的下线方式,重点);PATCH 改权重;IPv6 地址的写法;写入到代理生效的延迟。测完删除 | 第 10 节最终定稿(**主体已测,见第 10 节「阶段一实测」;对照测试待补**) |
+| SQLite | WAL 模式下并发读写;进程被杀后重启不丢数据;迁移脚本重复执行不报错 | 存储层可用(**已测,设计不用改;迁移要先查列再加**) |
+
+**进度(2026-11-30 09:35 按 owner 要求暂停)**:Kong 的 target 行为、SQLite 两项做完;Java 客户端只跑了 2.5.5 带鉴权的冒烟;其余没开始。记录、容器重建命令和恢复顺序见 `probes/PROGRESS.md`。之前的数字各只有一次(镜像 amd64、Rosetta 仿真、机器负载高),恢复后要补重复测量。
 
 **再做端到端**
 
@@ -530,11 +601,11 @@ POST /api/v1/subscriptions
 10. 停掉 Kong 乙:乙上的订阅状态变成 `error`,Kong 甲不动,甲上的订阅照常。恢复后自动追平。
 11. 往归订阅管的 upstream 手工加一个 target:下一轮对账被删除。
 12. Nacos 上服务缩到 0 个实例:状态变成 `empty`,等满 `empty_grace_sec` 后 targets 全部摘除。等待期间实例回来,就不摘。
-13. Nacos 上服务的实例全部翻成不健康:targets 不变(保护阈值)。
+13. Nacos 上服务的实例全部翻成不健康:服务显式建过、设了保护阈值时 targets 不变;没设阈值时期望为空,先 `empty`、进宽限期,到期后摘除、状态 `drained`。两种都要断言。
 14. 停用、删除订阅:同步停止,upstream 保留。
 15. 重启组件:订阅从 SQLite 恢复,启动后立即对账。
 16. 经 Kong 代理验证流量只打到在线实例。
-17. 版本矩阵:在 Nacos 1.4.6、2.5.5、3.3.1 和 Kong 2.8.1、3.0.1、3.9.2 上把上面 16 条跑一遍。你线上的版本不在里面的话告诉我,加进去。本地这台机器上的 Kong 实际是 3.0.1(容器里 `kong version` 的输出)。
+17. 版本矩阵:Nacos 1.4.6、2.5.5、3.3.1 × Kong 3.0.1、3.9.2,把上面 16 条跑一遍(2.x 按 owner 的决定放第二批,不在这轮)。你线上的版本不在里面的话告诉我,加进去。
 
 **质量门禁**
 
@@ -542,6 +613,27 @@ POST /api/v1/subscriptions
 - Checkstyle/Spotless 或同类的格式和静态检查没有告警。
 - 单个文件不超过 800 行,单个函数不超过 50 行。
 - 作者不自审:每个 PR 由另一个 worker 独立审查。
+
+**需求追溯**
+
+| 需求 | 设计在哪 | 端到端场景 |
+| --- | --- | --- |
+| F1 登记 Kong 集群 | 第 6、7 节 | 1 |
+| F2 登记注册中心 | 第 6、7、9 节 | 1 |
+| F3 订阅增删改停 | 第 7 节 | 14 |
+| F4 实例同步 | 第 8、9 节 | 2、7、8、11、16 |
+| F5 权重同步 | 第 6、8 节 | 8 |
+| F6 自动命名 | 第 11 节 | 2、5 |
+| F7 接管 | 第 10 节 | 6 |
+| F8 状态查询 | 第 7、13 节 | 15 |
+| F9 手动对账 | 第 7 节 | — |
+| F10 指标和健康检查 | 第 13 节 | 代码审查 |
+| N1 不误删 | 第 8 节保护规则、第 9 节 | 9、12 |
+| N2 隔离 | 第 8 节 | 9、10 |
+| N3 可观测 | 第 13 节 | 15 |
+| N4 凭据不落库 | 第 6、12 节 | 代码审查 |
+| N5 可重复 | 第 8 节 | 15 |
+| N6 质量门禁 | 本节 | 门禁 |
 
 ## 15. 实施计划
 
@@ -554,7 +646,7 @@ POST /api/v1/subscriptions
 
 每个阶段一个 worker、一个 PR。每个 PR 由另一个 worker 独立审查。合并由你决定。
 
-实测要在本机用 Docker 拉 Nacos 三个版本的镜像和 Kong 两个版本的镜像,并在本地 Kong 上建一个临时 upstream,测完删除。本机现在没有 Nacos 镜像。
+实测在本机用 Docker 跑 Nacos(1.4.6、2.5.5、3.3.1)和 Kong(3.0.1、3.9.2)的容器,并在本地 Kong 上建临时 upstream,测完删除。镜像都已经拉过(amd64,靠仿真跑)。2026-11-30 09:35 起按 owner 要求暂停(Docker 先停),恢复顺序见 `probes/PROGRESS.md`。
 
 ## 16. 风险与退路
 
@@ -565,16 +657,37 @@ POST /api/v1/subscriptions
 | 一个(注册中心, namespace)一个客户端,资源开销大 | 先量(线程数、连接数),必要时合并 namespace 或加限制 |
 | 客户端写磁盘到容器里不可写的目录 | `JM.SNAPSHOT.PATH` 指到数据目录 |
 | v3 client 接口在真实的 3.x 上表现和源码不一致 | 源码里 3.0.0 起就有,没实测过。实测第一关就会暴露 |
-| 保护阈值:实例全部不健康时不会摘 target | 和所有 Nacos 客户端一致。第一批不改,想改放第二批 |
+| 保护阈值只对显式建过的服务生效 | 没设阈值的服务,实例全部不健康时期望为空,按宽限期摘除(状态 `empty` → `drained`),进宽限期就告警。要「全不健康也保留」是第二批的显式开关 |
 | 集中部署是单点 | 第一批单副本加监控。多副本放第二批 |
 | 1.x 只有轮询 | 延迟最多一个轮询周期,默认 10 秒 |
 | 凭据集中 | 不落库、受控网络、API Key 必填、审计日志 |
 | 升级组件影响所有 Kong 集群 | 升级期间 Kong 保留最后一刻的 targets,流量不断 |
-| 线上有 Kong 2.x 的集群 | 第一批只支持 3.x:登记 Kong 集群时读到不是 3.x 就拒绝(422)。在 2.x 上用 DELETE 会让更早的记录重新生效,所以不做「能用但不保证」。2.x 支持放第二批 |
+| 线上有 Kong 2.x 的集群 | 第一批只支持 3.x:登记时读到不是 3.x 就拒绝(422),这是范围决定。2.x 放第二批,接入前要补:POST 已存在返回 200、翻页的 `next` 是数字 offset 且边翻边写会漏行、未知 upstream 上 POST target 返回 500、数据面生效最多约 1 秒;2.2 以前的版本没测 |
 | Kong 是 Enterprise,并且用了 default 以外的 workspace | 第一批没有 workspace 字段。是这种情况的话,`kong_clusters` 要加一个 `workspace` 字段 |
 | 许可 | 新仓库 Apache-2.0。只参考思路,不复制代码。移植 Higress 或 discovery-syncer-python 的代码时,保留它们的许可声明 |
 
 退路:实测发现客户端这条路绕不开,就把通知通道整个换成 HTTP 轮询(`transport=poll`)。延迟变成轮询周期,其它设计不用改。
+
+**故障分析**(一条总原则:读不到就是不动;所有「少同步一会儿」都比「错删一批 target」好)
+
+| 故障 | 会不会错删流量 | 组件怎么处理 | 人要做什么 |
+| --- | --- | --- | --- |
+| Nacos 整体重启 | 会,立刻摘就会 | 空结果先 5 秒复查,进宽限期;宽限期内恢复就取消 | 宽限期按实测调 |
+| Nacos 长时间不可用 | 不会 | 拉取失败,不动 Kong,退避重试 | 修 Nacos |
+| Nacos 数据丢了(实例没了但进程在) | 会 | 同「整体重启」 | 同上 |
+| 实例地址被复用(pod IP 复用) | 不会,但可能打到别的服务 | 宽限期内会保留旧地址 | 宽限期别设太大;地址复用快的环境用 -1 加告警 |
+| 实例进程崩了,Nacos 还没标不健康 | 不会 | 还按健康算,Kong 也会继续发 | 想更快就开 Kong 的健康检查 |
+| 实例全部不健康 | 看有没有设保护阈值 | 设了:接口返回全部健康,target 不摘;没设:期望为空,先 `empty` 后 `drained` | 知道这个差别;进宽限期会告警 |
+| 组件进程挂了 | 不会 | 停了就不写,Kong 上已有的不变 | 重启组件,或等定时对账补上 |
+| 组件写错了(写了不该摘的) | 已经发生 | 下一轮对账会纠正 | 先停组件或删订阅 |
+| 凭据失效 | 不会 | 401/403 → 停写 60 秒并告警 | 换凭据,不用重启 |
+| Kong Admin API 不可用 | 不会 | 写失败退避,不动已经在写的 | 修 Kong |
+| Kong 集群整体挂了 | 不会 | 拉实际失败,不写 | 修 Kong |
+| 别人写了同一个 upstream | 可能 | 下一轮对账覆盖回去,并记漂移告警 | 分清谁该管,或换个 upstream 名 |
+| SQLite 损坏 | 不会 | 启动失败,不启动 | 用备份恢复 |
+| 磁盘满 | 不会 | 写日志失败 | 清理 |
+| 时间跳变 | 可能 | 宽限期不按墙钟判断,按「连续几轮」判断 | 无 |
+| 两个实例同时跑(误部署双副本) | 可能 | 两边都写,权重来回改 | 第一批单副本;升级时确认只留一个 |
 
 ## 17. 第二批候选
 
@@ -584,9 +697,9 @@ POST /api/v1/subscriptions
 - 合并多个 Nacos 里同名服务的实例到一个 upstream。
 - 命名模板。
 - 按 metadata 把实例拆到不同 upstream,做灰度分组。
-- 实例全部不健康时摘光 target。
+- 实例全部不健康时的额外保护:Nacos 服务没设阈值、又想「全不健康也保留 target」时,加一个显式开关。
 - 删除订阅时顺带摘除或删除 upstream;清理带 `nacos-sync` 标签、已经没人管的 upstream。
-- 支持 Kong 2.x:下线改用权重 0(2.x 上 DELETE 会让更早的记录重新生效),并清理只增不减的 target 历史记录。
+- 支持 Kong 2.x:POST 已存在返回 200 要当已存在处理;翻页的 `next` 是数字 offset,边翻边写会漏行,要一次拿满;未知 upstream 上 POST target 返回 500;数据面生效最多约 1 秒(worker 事件 1 秒轮询)。2.2 以前的版本没测。
 - Kong Enterprise 的 workspace、RBAC token。
 - 管理界面、YAML 导入导出。
 - 创建 Service、Route。
@@ -642,9 +755,9 @@ public interface KongGateway {
 | 类别 | 涉及哪些结论 |
 | --- | --- |
 | 我读过源码 | Kong 3.0.1 和 3.9.0 的迁移脚本、`kong/db/dao/targets.lua`、`kong/api/routes/upstreams.lua`、自带的测试、`kong/tools/utils.lua` 的主机名规则;Nacos 服务端 3.0.0 到 3.3.1 的目录和接口;`nacos-client` 3.3.1 和 2.5.5 的 `ServiceInfoHolder`、`NamingClientProxyDelegate`、`SecurityProxy`、`NacosClientAuthServiceImpl`、`HttpLoginProcessor`、`NamingGrpcClientProxy`、`NamingGrpcRedoService`、`CacheDirUtil`、`NacosLogging` |
-| 别人实测过 | Bug 调查在一次性容器上测的:Kong 3.0.1 和 3.9.2 的管理面规则(重复 POST 409、分页大小、PATCH 只传权重 200、DELETE 204、权重 0–65535、GET/DELETE 带错 Content-Type 500);Kong 3.0.1 的数据面行为(新增 target 36–52ms 生效、weight 0 与 DELETE 都立刻停流量、无 target 时 503、新建 route 偶发 404);Nacos 2.5.5 与 3.3.1 的实例/服务/登录接口路径与返回结构、3.x 默认开鉴权、3.x 必须设 `NACOS_AUTH_TOKEN`、3.x 没有默认用户、2.x 对不存在的服务返回 200 + `hosts: []` |
-| 只是推断,没测过 | Kong 2.x 的行为(源码分析员读了 2.8.1 的源码);2.x 上 DELETE 后旧记录重新生效;多节点同步延迟;Nacos 1.x 的 `serviceName` 写法;3.x 上服务列表接口的真实路径(试过 `/nacos/v3/client/ns/service/list`,是 501) |
-| 完全没跑过 | Nacos 1.x 的任何行为(本机拉不到 1.x 镜像);`nacos-client` 3.3.x 连 2.x / 3.x 服务端的推送回调与断线恢复;保护阈值在真实服务端上的表现 |
+| 别人实测过 | Bug 调查在一次性容器上测的:Kong 3.0.1 和 3.9.2 的管理面规则(重复 POST 409、分页大小、PATCH 只传权重 200、DELETE 204、权重 0–65535、GET/DELETE 带错 Content-Type 500);Kong 3.0.1 的数据面行为(新增 target 36–52ms 生效、weight 0 与 DELETE 都立刻停流量、无 target 时 503、新建 route 偶发 404);Kong 2.8.1 的 target 语义(非追加式、同地址再 POST 原地更新 200、DELETE 物理删除、数据面最多约 1 秒);Nacos 2.5.5 与 3.3.1 的实例/服务/登录接口路径与返回结构、3.x 默认开鉴权、3.x 必须设 `NACOS_AUTH_TOKEN`、3.x 没有默认用户、2.x 对不存在的服务返回 200 + `hosts: []`。阶段一的实测 worker 也测了:Kong 3.0.1 / 3.9.2 的 target 增删改和数据面生效延迟、IPv6 归一化、SQLite WAL / kill -9 / 迁移、nacos-client 2.5.5 冒烟 |
+| 只是推断,没测过 | Kong 多节点之间 `db_update_frequency`(默认 5 秒)的同步延迟;Kong 3.x 上 `PATCH /upstreams` 的 `tags` 是整体替换(按 schema 推断);Nacos 1.x 的 `serviceName` 写法;标签选择器组件不认 |
+| 完全没跑过 | Nacos 1.x 的任何行为(容器建了没跑);`nacos-client` 3.3.x 连 2.x / 3.x 服务端的推送回调与断线恢复;保护阈值在真实服务端上的表现;Kong 2.0–2.7 的 target 行为;带鉴权时的版本探测和 token 过期后的 403 重登 |
 
 ## 20. 还要你定的
 
@@ -656,7 +769,7 @@ public interface KongGateway {
 | 马上摘 | 5 秒复查仍为空就摘光。空结果误报时流量会短暂断掉 |
 | 一直保留 | 只告警,人工清理。永不断流,但失效地址会一直留着 |
 
-其余按本版开工。**开工状态(2026-11-30)**:公开仓库 `wssaidong/nacos-kong-sync` 已建(Apache-2.0;推送前扫过一遍,不含账号、密码、token、公司名、公司仓库路径、内网地址),Orca 项目 `nacos-kong-sync` 已登记,阶段一「实测」已开工。实测在本机用 Docker 拉 Nacos 三个版本的镜像和 Kong 镜像,在本地 Kong 上建一个临时 upstream,测完删除;实测结论回填本文档和 `probes/`。
+其余按本版开工。**开工状态(2026-11-30)**:公开仓库 `wssaidong/nacos-kong-sync` 已建(Apache-2.0;推送前扫过一遍,不含账号、密码、token、公司名、公司仓库路径、内网地址),Orca 项目 `nacos-kong-sync` 已登记,阶段一「实测」已开工并在 09:35 按 owner 要求暂停(Docker 先停),进度见 `probes/PROGRESS.md`,恢复等 owner 说。实测结论回填本文档和 `probes/`。
 
 ## 附录 A:开工记录与待定项
 
@@ -689,7 +802,7 @@ public interface KongGateway {
 
 | 议题 | 别的方案 | 本版 | 理由 |
 | --- | --- | --- | --- |
-| 只读模式(`dry_run`) | 建议做成集群级开关 | 第一批不做 | 只读模式能降低第一次上线的风险,但要多一套「计划变更」的表达和指标。本版的等价保护是:拉不到就不写、空结果复查后再摘、归属只在建订阅时判定一次。若 owner 要,按集群级开关加,写在第 6 节 `kong_clusters.options` 里 |
+| 只读模式(`dry_run`) | 建议做成集群级开关 | 第一批不做,排第三阶段(附录 B) | 只读模式能降低第一次上线的风险,但要多一套「计划变更」的表达和指标。本版的等价保护是:拉不到就不写、空结果复查后再摘、归属只在建订阅时判定一次。若 owner 要,按集群级开关加,写在第 6 节 `kong_clusters.options` 里 |
 | `adopt_existing` 的粒度 | 放在服务级 | 放在订阅级 | 订阅是一个整体,同一订阅里有的服务接管、有的不接管会让归属校验变复杂。owner 要改的话是「一条订阅拆成两条」 |
 | 实例列表来源 | 2.x/3.x 也可用 SDK `getAllInstances(subscribe=false)` | 一律 HTTP 现拉 | 两套取数路径的行为差异更多,统一成一套更容易验证 |
 | 回调线程 | 继承 `AbstractEventListener` 覆写 `getExecutor()` 把事件丢到自己的线程池 | 回调只做「把服务名塞进队列」 | 回调里不做 IO、不阻塞、不抛异常;真正的 IO 在对账线程里,回调线程被慢 IO 拖住的影响也就没了 |
@@ -707,7 +820,9 @@ public interface KongGateway {
 | `docs/design.md`(本文件) | CCode | **开工依据**。owner 在群里收到的那一版(Java),第 14 节带八项实测清单,附录 A 是开工记录 |
 | `docs/design-full-2026-11-30.md` | 源码分析员合并群里的四份方案 | **完整参考**。多了故障分析、容量与性能、上线运维流程、需求追溯、证据清单和名词表;主体沿用更早的 Go 修订版并翻成 Java |
 
-两版的核心结论一致:只写 Upstream + Targets;期望 = `healthy` 且 `enabled` 且权重大于 0;新地址 POST、权重变化用 PATCH、下线用 DELETE(都按列表里的 `id` 操作);空结果先复查再按宽限期摘;只写有差异的;拉取失败不动 Kong。**冲突以本文件为准**;源码核对结论看 `docs/verified-facts.md`,实测结论看 `probes/`(阶段一)和 `docs/evidence/`(开工前的两组独立实测)。
+两版的核心结论一致:只写 Upstream + Targets;期望 = `healthy` 且权重大于 0;新地址 POST、权重变化用 PATCH、下线用 DELETE(都按列表里的 `id` 操作);空结果先复查再按宽限期摘;只写有差异的;拉取失败不动 Kong。**冲突以本文件为准**;源码核对结论看 `docs/verified-facts.md`,实测结论看 `probes/`(阶段一)和 `docs/evidence/`(开工前的两组独立实测)。
+
+另外:design-full 的 7.3(空结果)、8.5(保护阈值)、9.4(为什么用权重 0)三节已作废。8.5 按源码核对改成了本文件第 8 节「阈值只对显式建过的服务生效」;9.4 因 owner 定下第一批用 DELETE、且 2.8.1 实测推翻了「追加式」而作废;design-full 里的同类说法只作留档,以 `docs/evidence/kong-2.8.1-targets.md` 为准。
 
 逐条差异与取舍(实现阶段按这一栏做):
 
