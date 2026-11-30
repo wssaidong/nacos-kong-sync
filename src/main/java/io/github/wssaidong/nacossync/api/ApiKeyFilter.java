@@ -1,0 +1,69 @@
+package io.github.wssaidong.nacossync.api;
+
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.stereotype.Component;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+/**
+ * 管理 API 与指标接口统一鉴权:请求头 X-API-Key。
+ * 值来自 NKS_API_KEY;没配置时除健康检查外一律 401(设计第 12 节)。
+ */
+@Component
+public class ApiKeyFilter extends OncePerRequestFilter {
+
+    static final String API_KEY_HEADER = "X-API-Key";
+    private static final String HEALTH_PREFIX = "/actuator/health";
+    private static final byte[] UNAUTHORIZED_BODY = String.format(
+                    "{\"success\":false,\"code\":%d,\"message\":\"missing or invalid API key\",\"data\":null}",
+                    HttpStatus.UNAUTHORIZED.value())
+            .getBytes();
+
+    private final String configuredKey;
+
+    ApiKeyFilter(@Value("${nks.api-key:}") String configuredKey) {
+        this.configuredKey = configuredKey == null ? "" : configuredKey.trim();
+    }
+
+    @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        String path = request.getRequestURI();
+        return path.equals(HEALTH_PREFIX) || path.startsWith(HEALTH_PREFIX + "/");
+    }
+
+    @Override
+    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+            throws ServletException, IOException {
+        if (!isAuthorized(request)) {
+            reject(response);
+            return;
+        }
+        chain.doFilter(request, response);
+    }
+
+    private boolean isAuthorized(HttpServletRequest request) {
+        if (configuredKey.isEmpty()) {
+            return false;
+        }
+        String provided = request.getHeader(API_KEY_HEADER);
+        if (provided == null) {
+            return false;
+        }
+        return MessageDigest.isEqual(
+                configuredKey.getBytes(StandardCharsets.UTF_8), provided.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private void reject(HttpServletResponse response) throws IOException {
+        response.setStatus(HttpStatus.UNAUTHORIZED.value());
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        response.getOutputStream().write(UNAUTHORIZED_BODY);
+    }
+}
