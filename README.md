@@ -3,7 +3,7 @@
 把 Nacos 上的服务实例同步成 Kong 的 Upstream 和 Targets。
 
 - 设计方案:[docs/design.md](docs/design.md)(Java 版,20 节 + 附录)
-- 状态:第一阶段「实测」进行中,实测记录写在 `docs/probes/`
+- 状态:第一阶段「实测」进行中,实测记录写在 `probes/`
 
 ## 这是什么
 

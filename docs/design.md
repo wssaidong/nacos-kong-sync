@@ -618,7 +618,7 @@ public interface KongGateway {
 
 | 项 | 值 |
 | --- | --- |
-| 本地项目路径 | `/Users/caisd1/code/nacos-kong-sync`(owner 指定建在 `~/code` 下) |
+| 本地项目路径 | `~/code/nacos-kong-sync`(owner 指定建在 `~/code` 下) |
 | GitHub 仓库 | 待定:owner 之前定的是 `wssaidong/nacos-kong-sync`(公开,Apache-2.0);现在先在本地开工,推送时机和远端地址等 owner 给 |
 | Orca 项目 | 本仓库登记为 Orca 项目后,各阶段由 worker 在新工作区里做 |
 | 本文档来源 | Item 3 的评论附件(2026-11-30 交付给 owner 的 Java 版全文) |

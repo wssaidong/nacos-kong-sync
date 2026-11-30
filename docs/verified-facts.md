@@ -1,0 +1,167 @@
+# 源码级已核对事实(网关资讯跟踪员 · 2026-11-30)
+
+这份是读源码核对过的清单,给阶段一「实测」当输入:已被源码钉死的结论不用再花时间试,剩下的才是必须实测的部分。
+
+出处分三类:**源码确认**(我读过代码,给了文件和行号)、**别人实测**(别人测过,我只转述)、**仍需实测**(源码看不出来,必须跑)。
+
+---
+
+## 一、Kong 侧(官方源码树:Kong 3.0.1 与 3.9.0)
+
+### 1.1 upstream 名的硬规则(源码确认)
+
+`kong/db/schema/entities/upstreams.lua:17-29`(3.0.1 与 3.9.0 逐字相同):
+
+```lua
+local validate_name = function(name)
+  local p = utils.normalize_ip(name)
+  if not p then return nil, ... "; must be a valid hostname" end
+  if p.type ~= "name" then return nil, ... "; no ip addresses allowed" end
+  if p.port then return nil, ... "; no port allowed" end
+  return true
+end
+```
+
+主机名字符规则在 `kong/tools/utils.lua:923-949`(`check_hostname`,3.9.0 挪到 `kong/tools/ip.lua`):
+
+- 允许字符:`[%d%a%-%.%_]+`,即字母、数字、`-`、`.`、`_`;**大写和下划线都合法**。
+- 按 `.` 分段:每段不能以 `-` 开头或结尾;除最后一段外不能有空段。
+
+对设计的直接影响:
+
+- upstream 名里**不能塞端口**(端口只能进 target),命名归一化要保留 `_`,不要把 `_` 一律换成 `-`。
+- 命名里带 namespace/group/service 三段时,任何一段都不能为空,也不能以 `-` 开头。
+
+### 1.2 target 写入与删除的语义(源码确认 + 别人实测)
+
+| 行为 | 结果 | 出处 |
+| --- | --- | --- |
+| 同一 upstream 下重复 POST 同一个 target | 3.x 返回 **409** | `targets.cache_key` 唯一约束(`kong/db/migrations/core/016_280_to_300.lua`),`kong/api/endpoints.lua:29`;Kong 自带测试 `spec/02-integration/04-admin_api/08-targets_routes_spec.lua:212-238` "fails to create duplicated targets" |
+| 同上,Kong **2.8.1** | 就地更新返回 **200**,响应带 `Deprecation: true` | 源码分析员读 2.8.1 源码;**未实测** |
+| `PATCH /upstreams/{u}/targets/{id}` 只传权重 | 200,**tags 保留** | Bug 调查实测(Kong 3.0.1 / 3.9.2) |
+| `PATCH /upstreams/{u}` 带 tags | 200,但 tags 是**整体替换**,不是合并 | 同上 → 改标签必须先 GET 再合并,否则抹掉别人的标签 |
+| `DELETE /upstreams/{u}/targets/{id}` | 204,物理删除;再删同 id → 404 | 同上 |
+| 权重 0 的 target | 仍在 `GET /upstreams/{u}/targets` 列表里 | 同上 |
+| target 不带端口 | Kong 默认用 **8000** | 同上 |
+| IPv6 写法 | `"[2001:db8::1]:8080"` 被规范化成 `[2001:0db8:0000:...:0001]:8080`,**用原字符串去改会 404** | 同上 → 必须用列表里的 `id` |
+| `GET /upstreams?size=5000` | **400** | 同上 |
+| targets 列表分页 | 默认 100,`size` 上限 1000,要跟 `next` 翻页 | 同上;`page_for_upstream` |
+| `GET`/`DELETE` 带 `Content-Type: application/json` 且 body 不是 JSON | **500** | 同上 → 探针别这么发 |
+| 被动健康检查阈值 | 默认全 0(关闭) | `kong/db/schema/entities/upstreams.lua:76-95` |
+
+### 1.3 结论对设计的影响
+
+- 设计第 10 节「写一个地址」按附录 B 的选择走:**按列表里的 `id` 直接 PATCH**,不靠「先 POST 撞 409 再 PATCH」。
+- 2.x 与 3.x 行为不同(2.x 重复 POST 是更新、2.x 的 target 记录只增不减),第一批目标版本是 3.x,2.x 只能算兼容项。
+
+---
+
+## 二、Nacos 服务端(公共仓库 `alibaba/nacos`,用 `gh api` 读的 tag 源码)
+
+### 2.1 实例接口按版本分三条路(源码确认)
+
+| Nacos 版本 | 实例列表接口 | 返回结构 |
+| --- | --- | --- |
+| 1.x / 2.x / 3.0–3.1 | `GET /nacos/v1/ns/instance/list` | `{"hosts":[…],"reachProtectThreshold":…,"protectThreshold":…}` |
+| **3.2.0 起** | v1/v2 的 instance controller **已被移除**(`InstanceControllerV1/V2` 不再存在,只剩 `v3/*` 与 `OperatorMetricsV1Controller`) | — |
+| 3.x | `GET /nacos/v3/client/ns/instance/list` | `{"code":…,"message":…,"data":[…]}` |
+
+v3 client 接口的参数:`namespaceId`、`groupName`、`serviceName`、`clusterName`、`healthyOnly`。
+路径常量:`UtilsAndCommons.INSTANCE_V3_CLIENT_API_PATH = V3_CLIENT_API_PATH + "/ns/instance"`,`V3_CLIENT_API_PATH = "/v3/client"`。
+
+### 2.2 3.3.1 的 v3 接口硬编码 `healthyOnly=false`(源码确认)
+
+3.3.1 的 controller 里写死 `healthOnly=false`,**返回全部实例(含 `enabled=false` 的)**,只带各自的 `healthy` 标志。
+→ 过滤必须由客户端做:客户端要自己按 `enabled` 和 `healthy` 过滤。
+
+### 2.3 保护阈值:实例全不健康时服务端会「全部当健康返回」(源码确认)
+
+1.4.8(`InstanceController` 744-776)、2.5.5 与 3.3.1(`ServiceUtil.selectInstancesWithHealthyProtection`)三处逻辑一致:
+
+```java
+float threshold = serviceMetadata.getProtectThreshold();
+if (threshold < 0) threshold = 0F;
+if ((float) newHealthyCount / allInstances.size() <= threshold) {
+    filteredResult.setReachProtectionThreshold(true);
+    filteredInstances = allInstances.stream().map(i -> { if (!i.isHealthy()) { i = deepCopy(i); i.setHealthy(true); } return i; })...
+}
+```
+
+→ 一个实例都不健康时,Nacos 返回的是「全部实例、全部标成健康」。
+→ 组件因此**不会**摘掉 Kong 上的 target。这与设计第 14 节第 13 条(实例全部翻不健康 → targets 不变)一致,也与所有 Nacos 客户端的行为一致。
+
+### 2.4 登录接口按版本(源码确认)
+
+| 版本 | 登录接口 |
+| --- | --- |
+| 1.x / 2.x | `POST /nacos/v1/auth/users/login`(`@RequestMapping({"/v1/auth","/v1/auth/users"})` + `@PostMapping("/login")`) |
+| 3.3.1 | 保留 v1 登录(注释写明 "V1 auth user API - login only"),另加 `POST /nacos/v3/auth/user/login`(`UserControllerV3`) |
+
+官方客户端 3.3.1 的顺序(`HttpLoginProcessor.java:81-98`):**先试 v3,404/501 再回退 v1**。组件自己实现登录时照抄这个顺序。
+
+### 2.5 版本探测用的状态接口(源码确认)
+
+1.x/2.x:`GET /nacos/v1/console/server/state`;3.3.1:控制台是 `/nacos/v3/console/server/state`,核心是 `/v3/admin/core/state`。
+→ 探测逻辑要按版本候选依次试,不能只探一个路径。
+
+### 2.6 3.x 移除 UDP 推送(源码确认)
+
+`InstanceOperatorClientImpl.listInstance` 里带 "[DEPRECATED] UDP push has been removed in Nacos 3.2.0" 的日志。
+
+---
+
+## 三、`nacos-client` 3.3.1 的 API 面(源码确认)
+
+| 事项 | 结论 |
+| --- | --- |
+| 订阅 | `NacosNamingService.subscribe(serviceName, groupName, listener)`(:503);带 cluster 的重载(:515);`NamingSelector` 版本(:530) |
+| 退订 | `unsubscribe`(:550-581) |
+| 取实例 | `getAllInstances` 多个重载(:246-289) |
+| 关闭 | `NamingService.shutDown()` |
+| 回调线程 | `AbstractEventListener.getExecutor()` 默认返回 **null**,`NamingListenerInvoker` 就在客户端线程上分发 → **回调里不要做重活**,只把服务名塞进队列 |
+| 依赖 | Jackson 2(`com.fasterxml.jackson.core`)、Micrometer **1.15.11**(注释写明兼容 Spring Boot 3.5.x)、grpc-java 1.81.0、protobuf 3.25.5、`java.version` 17 |
+| 3.x 的 HTTP 代理 | `NamingHttpClientProxy.queryInstancesOfService` 直接抛 `UnsupportedOperationException` → 3.x 不能用 SDK 的 HTTP 代理取实例,要么 gRPC,要么自己发 HTTP |
+
+注意:客户端 3.3.1 的 `java.version` 是 17,和本项目 Java 21 目标不冲突。
+
+---
+
+## 四、与设计第 14 节八项实测的对应
+
+| # | 实测项 | 源码已经钉死的部分 | 仍然必须实测的部分 |
+| --- | --- | --- | --- |
+| 1 | Java 客户端对 2.5.5 / 3.3.1 | 订阅/退订 API 形状、回调线程模型、依赖版本 | 回调是否可靠触发;token 过期后能否恢复;容器重启后是否自动重新订阅;只剩一个实例时下线有没有回调;密码错了建客户端报什么错 |
+| 2 | 客户端线程和资源 | — | 10 个 (registry, namespace) 组合的线程数、内存、连接数 |
+| 3 | 退订 | 退订有独立 API | 退订一个服务后,另一个服务还推不推 |
+| 4 | 两条拉实例接口 | 路径、参数、返回结构、按版本分流、3.x 硬编码 `healthOnly=false`、保护阈值行为 | `namespaceId=public` 怎么传;`serviceName` 要不要 `分组@@服务名`;token 过期是不是 403;实例全不健康返回什么;服务不存在返回什么;`enabled=false` 实例返不返回 |
+| 5 | Nacos 重启后列表空多久 | — | 从恢复到实例重新出现的实际时长(决定 `empty_grace_sec` 默认值) |
+| 6 | 版本探测和 1.x | 三个版本的状态接口路径 | 对 v1.4.6 建 gRPC 客户端报什么错、多久失败;1.x 的 token 放 header 是否被接受 |
+| 7 | Kong target 行为 | 409/404/分页上限/标签整体替换/端口默认 8000/IPv6 规范化/weight 0 仍列出 | PATCH 改权重到代理生效的延迟;weight 0 是否真摘除流量;DELETE 后同一地址能否再 POST |
+| 8 | SQLite | — | WAL 并发读写;进程被杀重启不丢数据;迁移脚本重复执行不报错 |
+
+---
+
+## 五、本机环境现状(2026-11-30 实测)
+
+| 项 | 状态 |
+| --- | --- |
+| Nacos 镜像 | `nacos/nacos-server:v2.5.5`、`v3.3.1` **本机已有**;**没有 1.4.6** |
+| Kong 镜像 | `kong:3.0.1-ubuntu`、`kong:3.9.2-ubuntu` 本机已有 |
+| devcontainer 的 Kong(8001) | **当前没运行**,探针用一次性容器 + 高位端口(18001/18002)更干净 |
+| Java / Maven | OpenJDK **21.0.6**(Corretto)+ Maven **3.9.9**,`JAVA_HOME` 已设 → 与设计的 Java 21 + Maven 一致 |
+| 端口 | 8848 / 9848 / 9849 空闲;探针统一用 18848 / 19848 / 19849 避开默认值 |
+| Docker | 29.4.0,可用 |
+
+---
+
+## 六、仍未验证、必须实测才能定稿的清单
+
+1. Nacos 1.x / 2.x / 3.x 三个版本上实例接口的真实响应(参数写法、错误码)。
+2. `nacos-client` 3.3.x 连 2.x 服务端的表现(客户端版本线取舍)。
+3. `unsubscribe` 是否真的停止推送。
+4. v3 client 接口是否在主端口上(还是在单独端口)。
+5. 1.x 的 token 放请求头是否被接受。
+6. Nacos 重启后实例列表空窗的时长。
+7. Spring Boot 4 的依赖树与 `nacos-client` 3.3.x 的兼容性(Context7/codegraph 不可用时,用 `mvn dependency:tree` 验证)。
+8. Kong 除 `default` 之外的 workspace(Enterprise)。
+9. 规模数据:实例数上限、每次对账耗时。
