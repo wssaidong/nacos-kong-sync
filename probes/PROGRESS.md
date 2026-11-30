@@ -19,14 +19,17 @@
 
 ## 已确认的实测结论(按项)
 
-### 项 7:Kong target(双版本,DB-backed,均完成)
+### 项 7:Kong target(双版本,DB-backed,均完成;结论以 raw 输出为准)
 
-环境注意:两版本镜像均为 amd64,本机 OrbStack 用 Rosetta 仿真跑,延迟数字偏慢,只做同机相对比较。
+条件:两版本镜像均为 amd64,本机 OrbStack 用 Rosetta 仿真跑;当时机器负载高;每条路径只跑一次,数字只能看相对关系。`balancer not found` 的次数是当时运行时看日志记下的,暂停后无法复核。
 
 - 3.0.1 DB-less 模式直接拒绝 Admin API 实体写(error code 12, operation unsupported)→ 探针全部改 DB-backed(postgres:16-alpine)。
-- 3.0.1(admin 18001 / proxy 18008):干净路径 targets 写入→代理生效 3305/3578ms;upstream 后紧跟写 targets(竞态路径)171ms;PATCH 权重 0/1 生效 132/146ms;DELETE 204 → GET 404 → 同地址重 POST 201,恢复 429ms;IPv6 `[::1]:8001` 被归一化为 `[0000:...:0001]:8001`,按原串 GET 404、按 id PATCH/DELETE 正常;全摘除后 POST 新活目标 15s 内未生效(LATENCY-F 超时);错误日志 `balancer not found` ×32 —— **upstream 刚建完就写 target,首批 target 有概率永远进不了 balancer**。
-- 3.9.2(admin 18002 / proxy 18009):干净路径 1050ms;竞态路径 111ms;PATCH ~106-118ms;DELETE→重 POST 319ms;新建 target 生效 1177ms;`balancer not found` ×18。
-- 两版本都存在「upstream 创建竞态导致 target 掉出 balancer」的问题(3.0.1 更严重,一次 >15s 未生效)→ **设计上同步器写完 upstream 必须等待/重试校验 balancer,再写 target**。
+- A 组(upstream 建完隔 3 秒再写 target):3.0.1(admin 18001 / proxy 18008)首次流量 3305ms 后、全部 ok 3578ms;3.9.2(admin 18002 / proxy 18009)1050ms。
+- B 组(upstream 建完立刻写 target):两版都是马上生效,3.0.1 171ms / 3.9.2 111ms。
+- LATENCY-F(全部权重摘 0 后 POST 新 target `[::1]:8001`):3.0.1 那次 15s 内未接流量,原因未定;有一个没排除的普通原因——该 target 是 IPv6 回环地址,未验证过 3.0.1 容器内 `[::1]:8001` 是否可连;3.9.2 是 1177ms。
+- PATCH 权重 0/1 生效:3.0.1 132/146ms,3.9.2 约 106-118ms;DELETE 204 → 同地址重 POST 201:3.0.1 恢复 429ms,3.9.2 319ms;IPv6 `[::1]:8001` 被归一化为 `[0000:...:0001]:8001`,按原串 GET 404、按 id PATCH/DELETE 正常。
+- 运行时日志见 `balancer not found`(3.0.1 ×32,3.9.2 ×18)。
+- 观测小结:Admin API 返回 201 不代表数据面已就绪,写入→生效延迟波动大(A 组 1-3.6 秒,B 组约 0.1-0.2 秒,各只跑一次)。此前「upstream 创建竞态导致 target 掉出 balancer / 首批 target 可能永远进不了 balancer / 必须等待重试」的说法**没有数据支撑**(被设计成复现竞态的 B 组反而是立刻生效的),已收回;对设计的影响待对照测试(见续作顺序)后重写。
 - target 对象没有独立 port 字段,按 `target` 字符串匹配;重复 POST 同地址 409(UNIQUE)。
 
 ### 项 8:SQLite(完成)
@@ -37,13 +40,13 @@
 
 ### 项 1:Java 客户端(只完成冒烟部分,2.5.5 + 鉴权)
 
-- `serverAddr` 写 `localhost` 时 NamingService 创建要 23-38s(IPv6 `::1` 连接竞争);写 `127.0.0.1` 只要 2-4s → **设计/文档必须强制 `127.0.0.1` 或显式 IP**。
+- `serverAddr` 写 `localhost` 时 NamingService 创建要 23-38s(IPv6 `::1` 连接竞争;当时观察,原始输出没留存,恢复后补跑并留存);写 `127.0.0.1` 只要 2-4s → 设计/文档必须强制 `127.0.0.1` 或显式 IP。
 - 订阅生效快:注册后 ~530ms 收到 NamingEvent;回调跑在 `nacos.publisher-...InstancesChangeEvent` 共享线程上 → 回调里不能做慢活,设计需把「收事件」和「写 Kong」分线程。
 - 注册/注销/事件载荷字段(ip:port w= healthy= enabled=)符合预期(raw/01-smoke-2a.txt)。
 
 ### 工程骨架分支已有的 s-01 结论(只读引用,本项目未重跑)
 
-工程骨架分支(`origin` 上的 `nks-measured-evidence`,commit 4972896)内 `probes/s-01-nacos-instance-list.md` 已测:3.3.1 上 v1 列表接口返回 501;v3 client 接口在 8848;登录/写接口只收 form 参数(JSON 报 400);无 token/假 token 均报 403;列表不返回 `enabled=false` 实例(v1/v3 一致,verified-facts §2.2 已在主干修正);服务不存在返回 200 + 空列表;永久实例与临时实例混用报 code 30000;保护阈值只在显式建过的服务上生效。恢复后项 4/6 直接引用并补我自己的 raw 输出。
+s-01 在工程骨架分支上(本地,未推送)`probes/s-01-nacos-instance-list.md` 已测:3.3.1 上 v1 列表接口返回 501;v3 client 接口在 8848;登录/写接口只收 form 参数(JSON 报 400);无 token/假 token 均报 403;列表不返回 `enabled=false` 实例(v1/v3 一致,verified-facts §2.2 已在主干修正);服务不存在返回 200 + 空列表;永久实例与临时实例混用报 code 30000;保护阈值只在显式建过的服务上生效。恢复后项 4/6 直接引用并补我自己的 raw 输出。
 
 ## 各容器重建命令(暂停时全部只停未删,`docker start` 即可;密码/Token 一律占位)
 
@@ -107,7 +110,7 @@ docker run -d --name nks-kong301 --network nks-net \
 1. 本机负载 >15 时 3.x 容器 Derby 报 `Login timeout exceeded` 直接 Exit(1) → 错峰启动、加大堆、失败就重试。
 2. Derby 崩溃恢复可能撕裂:出现「admin-init 报 have admin user + 登录报 user not found」时直接重建容器,别修。
 3. 3.3.1 无鉴权也要给三个 auth 环境变量(启动脚本强检)。
-4. `localhost` 当 serverAddr 极慢(IPv6 竞争),探针一律 `127.0.0.1`。
+4. `localhost` 当 serverAddr 极慢(IPv6 竞争;当时观察,原始输出没留存,恢复后补跑并留存),探针一律 `127.0.0.1`。
 5. `docker restart` kong 容器会留 stale `worker_events.sock` 起不来 → 用全新 `docker run`,不要 restart。
 6. 拉镜像需第三方 mirror + `--platform linux/amd64`(nacos 1.4.6、kong 均无 arm64;OrbStack Rosetta 仿真)。
 7. Kong target 按 `target` 字符串匹配(无 port 字段);IPv6 会归一化,按原串查 404。
@@ -119,6 +122,7 @@ docker run -d --name nks-kong301 --network nks-net \
 2. 项 1:`NamingProbe` 跑 2a(含 token 60s 过期恢复、错误密码)、3a;项 5 用 `docker restart` 秒表实测空窗。
 3. 项 2/3:`ResourceProbe` 10 对 (server,ns) + `lsof` 连接数;`unsub` 对照。
 4. 项 4/6/9:HttpApiProbe 矩阵 + v2 列表状态码(2.5.5 带/不带 token;3.3.1;1.4.6 预期 404)+ `state` + gRPC 客户端对 1.4.6 的报错与耗时;标签选择器三项对照。
-5. 交叉核对工程骨架分支两份 evidence 记录(Kong 数据面、Nacos 版本差异),数字差异写明。
-6. 补写记录文件:01…07、09(08 已写);全部按脱敏规则。
-7. 收尾清理:删全部临时容器/网络/卷/mirror 镜像,验证两个 Kong 无残留 `nks-probe*` upstream;提交;是否推送听协调者(owner 说先不推)。
+5. 交叉核对 `nks-measured-evidence` 分支(4972896)上 `docs/evidence/` 的两份记录(Kong 数据面、Nacos 版本差异),数字差异写明。
+6. Kong 对照测试(重写项 7 结论前必做):(a) A、B 两条路径每版各重复 10 次,记每次首次流量时间;(b) F 组换 `127.0.0.1:8001` 做一次对照,并单独验证容器内 `[::1]:8001` 是否可连;(c) 记 nginx worker 数;(d) 失败请求按状态码和 error.log 行分类计数。
+7. 补写记录文件:01…07、09(08 已写);全部按脱敏规则。
+8. 收尾清理:删全部临时容器/网络/卷/mirror 镜像,验证两个 Kong 无残留 `nks-probe*` upstream;提交;是否推送听协调者(owner 说先不推)。
