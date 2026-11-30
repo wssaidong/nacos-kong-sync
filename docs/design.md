@@ -610,7 +610,7 @@ public interface KongGateway {
 | 马上摘 | 5 秒复查仍为空就摘光。空结果误报时流量会短暂断掉 |
 | 一直保留 | 只告警,人工清理。永不断流,但失效地址会一直留着 |
 
-其余按本版开工。确认后依次做:在你的 GitHub(wssaidong)下新建公开仓库 `nacos-kong-sync`(名字和许可都可以改),登记成 Orca 项目,开 worker 从实测开始。实测要在本机用 Docker 拉 Nacos 三个版本的镜像和 Kong 两个版本的镜像,并在本地 Kong 上建一个临时 upstream,测完删除。
+其余按本版开工。**开工状态(2026-11-30)**:公开仓库 `wssaidong/nacos-kong-sync` 已建(Apache-2.0;推送前扫过一遍,不含账号、密码、token、公司名、公司仓库路径、内网地址),Orca 项目 `nacos-kong-sync` 已登记,阶段一「实测」已开工。实测在本机用 Docker 拉 Nacos 三个版本的镜像和 Kong 镜像,在本地 Kong 上建一个临时 upstream,测完删除;实测结论回填本文档和 `probes/`。
 
 ## 附录 A:开工记录与待定项
 
@@ -619,9 +619,10 @@ public interface KongGateway {
 | 项 | 值 |
 | --- | --- |
 | 本地项目路径 | `~/code/nacos-kong-sync`(owner 指定建在 `~/code` 下) |
-| GitHub 仓库 | 待定:owner 之前定的是 `wssaidong/nacos-kong-sync`(公开,Apache-2.0);现在先在本地开工,推送时机和远端地址等 owner 给 |
-| Orca 项目 | 本仓库登记为 Orca 项目后,各阶段由 worker 在新工作区里做 |
+| GitHub 仓库 | 已建:`https://github.com/wssaidong/nacos-kong-sync`(公开,Apache-2.0,main 已推)。推送前扫过一遍,不含账号、密码、token、公司名、公司仓库路径、内网地址。名字和许可要改随时说 |
+| Orca 项目 | 已登记,项目名 `nacos-kong-sync`,id `d2b498a3-9f50-442d-a5d0-6d05d7ee26f9`。各阶段由 worker 在新工作区里做 |
 | 本文档来源 | Item 3 的评论附件(2026-11-30 交付给 owner 的 Java 版全文) |
+| 同仓库的其它文档 | `docs/design-full-2026-11-30.md` 是另一份更长的合并版(源码分析员产出),作参考件;`docs/verified-facts.md` 是源码核对结论;关系见附录 B |
 
 **待 owner 拍板(不阻塞开工,实测阶段照做)**
 
@@ -644,4 +645,28 @@ public interface KongGateway {
 
 **阶段一(实测)的产出要求**
 
-`docs/probes/` 下每项实测一份记录:命令、原始输出、结论。实测项见第 14 节的表格,结论回填到本文档相应章节(第 8、9、10 节),实测没过的先改设计再写代码。
+`probes/` 下每项实测一份记录:命令、原始输出、结论。实测项见第 14 节的表格,结论回填到本文档相应章节(第 8、9、10 节),实测没过的先改设计再写代码。
+
+## 附录 B:与 `docs/design-full-2026-11-30.md` 的关系
+
+仓库里有两份完整设计。
+
+| 文档 | 产出 | 定位 |
+| --- | --- | --- |
+| `docs/design.md`(本文件) | CCode | **开工依据**。owner 在群里收到的那一版(Java),第 14 节带八项实测清单,附录 A 是开工记录 |
+| `docs/design-full-2026-11-30.md` | 源码分析员合并群里的四份方案 | **完整参考**。多了故障分析、容量与性能、上线运维流程、需求追溯、证据清单和名词表;主体沿用更早的 Go 修订版并翻成 Java |
+
+两版的核心结论一致:只写 Upstream + Targets;期望 = `healthy` 且 `enabled` 且权重大于 0;新地址 POST、权重变化和下线用 PATCH(按列表里的 `id` 原地改);空结果先复查再按宽限期摘;只写有差异的;拉取失败不动 Kong。**冲突以本文件为准**;源码核对结论看 `docs/verified-facts.md`,实测结论看 `probes/`。
+
+逐条差异与取舍(实现阶段按这一栏做):
+
+| 议题 | 本文件 | design-full | 取舍 |
+| --- | --- | --- | --- |
+| 空结果参数 | `empty_grace_sec` 一个参数,默认 300 | 同一参数,取值 300 / 0 / -1 三档 | **采纳 design-full**:`-1` 表示永不摘、只告警,一个参数三种取值,不改结构 |
+| 摘空后的状态 | 状态机 6 种 | 7 种,多一个 `drained` | **采纳**:`drained` 单独一种,便于区分「还在等宽限期」和「已经摘空」 |
+| upstream 什么时候建 | 拉实际时发现没有就先建 | 第一个 target 要加时才建 | **采纳 design-full**:服务名写错时不会留下空 upstream |
+| Kong 返回 401 / 403 | 没单独规定(按一般失败退避重试) | 这个集群停写 60 秒再试并告警 | **采纳 design-full**:鉴权问题重试没用,等 60 秒再试 |
+| 只读模式 | 第一批不做 | 按 Kong 集群的 `readonly` 开关,状态接口列出待写变更 | **采纳,但排到第三阶段**:要 `kong_clusters` 字段,和管理面一起做;Kong 客户端层先留接口 |
+| 版本探测 | 一次 v3 client 接口,404 就是 1.x 或 2.x | 两步:v3 接口在不在 + gRPC 端口连不连 | **采纳 design-full**:1.x 只能轮询,通道不同,探测规则要能分开 1.x 和 2.x |
+| 撞名 | 归属冲突返回 409 | 同样 409 | 一致,不用改 |
+| 写 target 的顺序 | 先按 `id` PATCH,地址不在列表里才 POST;POST 409 就重读列表再走一遍 | 同样 | 一致,不用改 |

@@ -2,7 +2,9 @@
 
 把 Nacos 上的服务实例同步成 Kong 的 Upstream 和 Targets。
 
-- 设计方案:[docs/design.md](docs/design.md)(Java 版,20 节 + 附录)
+- 设计方案:[docs/design.md](docs/design.md)(Java 版,20 节 + 附录)——**开工依据**
+- 完整参考:[docs/design-full-2026-11-30.md](docs/design-full-2026-11-30.md)(另一份更长的合并版:故障分析、容量与性能、上线运维、证据清单);两版的差异和取舍写在 design.md 的附录 B
+- 源码核对结论:[docs/verified-facts.md](docs/verified-facts.md)
 - 状态:第一阶段「实测」进行中,实测记录写在 `probes/`
 
 ## 这是什么
