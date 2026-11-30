@@ -9,9 +9,6 @@ import io.github.wssaidong.nacossync.domain.RegistryTransport;
 import io.github.wssaidong.nacossync.secrets.SecretLookup;
 import java.io.IOException;
 import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import java.util.function.Function;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.RecordedRequest;
@@ -31,7 +28,8 @@ class NacosInstanceSourceTest {
     void startServer() throws IOException {
         server = new MockWebServer();
         server.start();
-        credentials = new NacosCredentials(new SecretLookup(name -> "password-value".equals(name) ? "pw" : null, () -> null));
+        credentials =
+                new NacosCredentials(new SecretLookup(name -> "password-value".equals(name) ? "pw" : null, () -> null));
     }
 
     @AfterEach
@@ -41,8 +39,16 @@ class NacosInstanceSourceTest {
 
     private Registry registry(String version, List<String> addresses, String username) {
         return new Registry(
-                "reg-a", addresses, version, RegistryTransport.AUTO, 10, username,
-                username == null ? null : "password-value", "/nacos", 5, false);
+                "reg-a",
+                addresses,
+                version,
+                RegistryTransport.AUTO,
+                10,
+                username,
+                username == null ? null : "password-value",
+                "/nacos",
+                5,
+                false);
     }
 
     private NacosInstanceSource source(Registry registry) {
@@ -51,9 +57,11 @@ class NacosInstanceSourceTest {
 
     @Test
     void v1ListSendsGroupedServiceNameAndNoOptionalParams() throws Exception {
-        server.enqueue(new MockResponse().setBody(
-                "{\"hosts\":[{\"ip\":\"10.0.0.1\",\"port\":8001,\"weight\":2.0,\"healthy\":true,\"enabled\":true},"
-                        + "{\"ip\":\"10.0.0.2\",\"port\":8002,\"weight\":1.0,\"healthy\":false,\"enabled\":true}]}"));
+        server.enqueue(
+                new MockResponse()
+                        .setBody(
+                                "{\"hosts\":[{\"ip\":\"10.0.0.1\",\"port\":8001,\"weight\":2.0,\"healthy\":true,\"enabled\":true},"
+                                        + "{\"ip\":\"10.0.0.2\",\"port\":8002,\"weight\":1.0,\"healthy\":false,\"enabled\":true}]}"));
         try (NacosInstanceSource ignore = source(registry("2.x", List.of(address()), null))) {
             List<Instance> instances = ignore.listInstances("demo-svc");
             assertThat(instances).hasSize(2);
@@ -62,16 +70,17 @@ class NacosInstanceSourceTest {
         }
         RecordedRequest request = server.takeRequest();
         assertThat(request.getMethod()).isEqualTo("GET");
+        // @ 在 query 里是合法字符,Spring 不转码;Nacos 官方 SDK 同样发原始 @@
         assertThat(request.getPath())
-                .isEqualTo("/nacos/v1/ns/instance/list?namespaceId=public&serviceName=DEFAULT_GROUP%40%40demo-svc");
+                .isEqualTo("/nacos/v1/ns/instance/list?namespaceId=public&serviceName=DEFAULT_GROUP@@demo-svc");
         assertThat(request.getHeader("Content-Type")).isNull();
         assertThat(request.getHeader("accessToken")).isNull();
     }
 
     @Test
     void v3ListUsesPureServiceNameWithGroupParam() throws Exception {
-        server.enqueue(new MockResponse().setBody(
-                "{\"code\":0,\"message\":\"success\",\"data\":["
+        server.enqueue(new MockResponse()
+                .setBody("{\"code\":0,\"message\":\"success\",\"data\":["
                         + "{\"ip\":\"fe80::1\",\"port\":9000,\"weight\":1.5,\"healthy\":true,\"enabled\":true}]}"));
         try (NacosInstanceSource ignore = source(registry("3.x", List.of(address()), null))) {
             List<Instance> instances = ignore.listInstances("demo-svc");
@@ -88,8 +97,7 @@ class NacosInstanceSourceTest {
 
     @Test
     void v3NonZeroCodeIsAnError() {
-        server.enqueue(new MockResponse()
-                .setBody("{\"code\":30000,\"message\":\"server error\",\"data\":null}"));
+        server.enqueue(new MockResponse().setBody("{\"code\":30000,\"message\":\"server error\",\"data\":null}"));
         try (NacosInstanceSource ignore = source(registry("3.x", List.of(address()), null))) {
             assertThatThrownBy(() -> ignore.listInstances("demo-svc"))
                     .isInstanceOf(NacosRequestException.class)
@@ -160,8 +168,7 @@ class NacosInstanceSourceTest {
 
     @Test
     void missingCredentialsFailBeforeAnyRequest() {
-        NacosCredentials missing = new NacosCredentials(
-                new SecretLookup(name -> null, () -> null));
+        NacosCredentials missing = new NacosCredentials(new SecretLookup(name -> null, () -> null));
         Registry registry = registry("2.x", List.of(address()), "probe-user");
         try (NacosInstanceSource ignore = new NacosInstanceSource(registry, "public", "DEFAULT_GROUP", missing, null)) {
             assertThatThrownBy(() -> ignore.listInstances("demo-svc"))
