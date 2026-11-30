@@ -667,6 +667,6 @@ public interface KongGateway {
 | upstream 什么时候建 | 拉实际时发现没有就先建 | 第一个 target 要加时才建 | **采纳 design-full**:服务名写错时不会留下空 upstream |
 | Kong 返回 401 / 403 | 没单独规定(按一般失败退避重试) | 这个集群停写 60 秒再试并告警 | **采纳 design-full**:鉴权问题重试没用,等 60 秒再试 |
 | 只读模式 | 第一批不做 | 按 Kong 集群的 `readonly` 开关,状态接口列出待写变更 | **采纳,但排到第三阶段**:要 `kong_clusters` 字段,和管理面一起做;Kong 客户端层先留接口 |
-| 版本探测 | 一次 v3 client 接口,404 就是 1.x 或 2.x | 两步:v3 接口在不在 + gRPC 端口连不连 | **采纳 design-full**:1.x 只能轮询,通道不同,探测规则要能分开 1.x 和 2.x |
+| 版本探测 | 一次 v3 client 接口,404 就是 1.x 或 2.x | v3 → v2 → v1 逐级试 | **采纳 design-full,并按实测修正**:3.x 无 token 时返回的是 **403** 不是 404,所以规则是「试 v3 client → 200 或 403 = 3.x;404 → 试 v2 → 200 = 2.x;404 → 按 1.x 走 v1」。实测记录见 `docs/evidence/nacos-versions-2.5.5-vs-3.3.1.md` |
 | 撞名 | 归属冲突返回 409 | 同样 409 | 一致,不用改 |
 | 写 target 的顺序 | 先按 `id` PATCH,地址不在列表里才 POST;POST 409 就重读列表再走一遍 | 同样 | 一致,不用改 |
