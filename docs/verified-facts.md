@@ -84,11 +84,26 @@ v3 client 接口的参数:`namespaceId`、`groupName`、`serviceName`、`cluster
 > - **按 `healthy` 过滤是组件自己的事**(3.3.1 的 controller 把 `healthOnly` 固定成 `false`)。
 > - **`enabled` 不用组件过滤**,服务端已经滤掉了。实例被设成 `enabled=false` 之后接口里看不到它,组件就会把它从 Kong 摘掉,这正是想要的行为。
 >
-> 以上三个版本都**只读了源码,没有实测**。实测项 4 保留「`enabled=false` 实例返不返回」这一问,当复核用。
+> 实测情况:2.5.5 的 v1 list、3.3.1 的 v3 client list 已被别的探针确认不返回(`probes/s-01-nacos-instance-list.md`,源码分析员的 worker 记的);1.4.8 仍然只有源码。
 
-### 2.3 保护阈值:实例全不健康时服务端会「全部当健康返回」(源码确认)
+### 2.3 保护阈值:实例全不健康时服务端会「全部当健康返回」——**只对显式建过的服务成立**(源码确认 + 别人实测)
 
-1.4.8(`InstanceController.java:748-759,770-782`)、2.5.5 与 3.3.1(`ServiceUtil.selectInstancesWithHealthyProtection`)三处逻辑一致:
+先看前提,再看逻辑。
+
+**前提(2.x / 3.x):服务要有元数据,保护阈值才生效。** `selectInstancesWithHealthyProtection` 的过滤器开头就是 `if (serviceMetadata == null) { return; }`(2.5.5 `ServiceUtil.java:188-190`,3.3.1 `:226-228`)。元数据由建服务、改服务的接口写入(`ServiceOperatorV2Impl.create/update` → `updateServiceMetadata`,2.5.5 `:85,94`,3.3.1 `:102,111`);`InstanceOperatorClientImpl` 里的注册、注销路径都不碰它。
+
+| 服务 | 实例全不健康时接口返回什么 | 依据 |
+| --- | --- | --- |
+| 没有元数据(只用 SDK / OpenAPI 注册过实例) | **原样返回,`healthy=false`** → 组件按 `healthy` 过滤后是空 → 走空结果规则 | s-01 实测(2.5.5 / 3.3.1)+ 源码 |
+| 有元数据(控制台或 API 建过服务,`protectThreshold` 哪怕是 0) | 全部标成健康返回 → target 不变 | s-01 实测(2.5.5 / 3.3.1,`protectThreshold=0` 与 `0.99` 两种)+ 源码 |
+| 1.4.8 | 阈值是 `Service` 自己的字段(`Service.java:226`),没有元数据这一层 → 按源码对所有服务都生效 | 源码推断,未实测 |
+
+→ **「全部不健康时不会摘 target」只对显式建过服务对象的服务成立。** 只注册过实例的服务,全不健康时组件看到的期望集就是空,`empty_grace_sec` 的复查 + 宽限因此是主路径,不是兜底。注意服务详情接口分不出这两种:没有元数据的服务查出来 `protectThreshold` 也是默认值 0(`ServiceOperatorV2Impl` 取不到元数据时用 `new ServiceMetadata()`)。
+→ 3.x 的 v3 client 返回是平铺数组,**没有** `reachProtectionThreshold` 字段,组件分不清「真健康」和「保护阈值翻出来的健康」;2.x 的 v1 返回有这个字段(s-01 实测)。
+
+**逻辑**(元数据存在时):
+
+1.4.8(`InstanceController.java:748-759,770-782`)、2.5.5 与 3.3.1(`ServiceUtil.selectInstancesWithHealthyProtection`)三处的判断一致:
 
 ```java
 float threshold = serviceMetadata.getProtectThreshold();
@@ -100,7 +115,7 @@ if ((float) newHealthyCount / allInstances.size() <= threshold) {
 ```
 
 → 一个实例都不健康时,Nacos 返回的是「全部实例、全部标成健康」。
-→ 组件因此**不会**摘掉 Kong 上的 target。这与设计第 14 节第 13 条(实例全部翻不健康 → targets 不变)一致,也与所有 Nacos 客户端的行为一致。
+→ 这种情况下组件**不会**摘掉 Kong 上的 target。设计第 14 节第 13 条(实例全部翻不健康 → targets 不变)说的就是这个,但它在 2.x / 3.x 上只对上面表里「有元数据」那一行成立,设计第 8 节要按这个前提改写。
 
 算比例用的分母,两个版本线不一样(源码推断,未实测):
 
@@ -122,6 +137,14 @@ if ((float) newHealthyCount / allInstances.size() <= threshold) {
 
 1.x/2.x:`GET /nacos/v1/console/server/state`;3.3.1:控制台是 `/nacos/v3/console/server/state`,核心是 `/v3/admin/core/state`。
 → 探测逻辑要按版本候选依次试,不能只探一个路径。
+
+别人实测(s-01),3.3.1 上:
+
+- `/nacos/v3/console/server/state` 在主端口 8848 上是 **404**(控制台跑在另一个端口)→ 探测只用主端口。
+- `/nacos/v3/admin/core/state` 在主端口上是 200;`GET /nacos/v1/console/server/state` 是 404。
+- 状态接口里 `auth_admin_request` 为 `true` 表示管理员还没初始化。开了鉴权的新实例没有默认账号,要先初始化:2.5.5 `POST /nacos/v1/auth/users/admin`,3.3.1 `POST /nacos/v3/auth/user/admin`。
+- 3.3.1 上 v1 的命名接口(`…/v1/ns/instance`、`…/v1/ns/instance/list`)返回 **501**;v3 的接口只收表单参数,JSON body 是 400;`serviceName` 只认纯服务名 + `groupName` 参数(传 `DEFAULT_GROUP@@svc` 返回空数组)。
+- token 放 query 或 header 等效;无 token、假 token 都是 HTTP 403。2.5.5 上 v3 client 接口是 404。
 
 ### 2.6 3.x 移除 UDP 推送(源码确认)
 
@@ -167,9 +190,9 @@ if ((float) newHealthyCount / allInstances.size() <= threshold) {
 | 1 | Java 客户端对 2.5.5 / 3.3.1 | 订阅/退订 API 形状、回调线程模型、依赖版本 | 回调是否可靠触发;token 过期后能否恢复;容器重启后是否自动重新订阅;只剩一个实例时下线有没有回调;密码错了建客户端报什么错 |
 | 2 | 客户端线程和资源 | — | 10 个 (registry, namespace) 组合的线程数、内存、连接数 |
 | 3 | 退订 | 退订有独立 API | 退订一个服务后,另一个服务还推不推 |
-| 4 | 两条拉实例接口 | 路径、参数、返回结构、按版本分流、三个版本都不返回 `enabled=false`(2.2)、3.3.1 固定 `healthOnly=false`、保护阈值行为(2.3)、标签选择器的兜底(2.7) | `namespaceId=public` 怎么传;`serviceName` 要不要 `分组@@服务名`;token 过期是不是 403;实例全不健康返回什么;服务不存在返回什么;`enabled=false` 实例返不返回(复核 2.2);配了标签选择器的服务拉到的是全量还是过滤后的(复核 2.7) |
+| 4 | 两条拉实例接口 | 路径、参数、返回结构、按版本分流、三个版本都不返回 `enabled=false`(2.2)、3.3.1 固定 `healthOnly=false`、保护阈值行为(2.3)、标签选择器的兜底(2.7) | 2.5.5 / 3.3.1 开鉴权那一半 s-01 已测(参数写法、服务不存在、`enabled=false`、保护阈值两种情况);还缺:不开鉴权的行为、token 过期是不是 403、1.4.x 全部、配了标签选择器的服务拉到的是全量还是过滤后的(复核 2.7) |
 | 5 | Nacos 重启后列表空多久 | — | 从恢复到实例重新出现的实际时长(决定 `empty_grace_sec` 默认值) |
-| 6 | 版本探测和 1.x | 三个版本的状态接口路径 | 对 v1.4.6 建 gRPC 客户端报什么错、多久失败;1.x 的 token 放 header 是否被接受 |
+| 6 | 版本探测和 1.x | 三个版本的状态接口路径 | s-01 已测:3.3.1 上 v3 client 接口无 token → 403、`/v3/admin/core/state` → 200、gRPC 端口通;2.5.5 上 v3 client 接口 → 404。还缺:对 v1.4.x 建 gRPC 客户端报什么错、多久失败;1.x 的 token 放 header 是否被接受 |
 | 7 | Kong target 行为 | 409/404/分页上限/标签整体替换/端口默认 8000/IPv6 规范化/weight 0 仍列出 | PATCH 改权重到代理生效的延迟;weight 0 是否真摘除流量;DELETE 后同一地址能否再 POST |
 | 8 | SQLite | — | WAL 并发读写;进程被杀重启不丢数据;迁移脚本重复执行不报错 |
 
@@ -190,16 +213,19 @@ if ((float) newHealthyCount / allInstances.size() <= threshold) {
 
 ## 六、仍未验证、必须实测才能定稿的清单
 
-1. Nacos 1.x / 2.x / 3.x 三个版本上实例接口的真实响应(参数写法、错误码)。
+1. Nacos 1.x / 2.x / 3.x 三个版本上实例接口的真实响应(参数写法、错误码)。2.5.5 / 3.3.1 开鉴权的那部分 s-01 已测;1.4.x 全部没测。
 2. `nacos-client` 3.3.x 连 2.x 服务端的表现(客户端版本线取舍)。
 3. `unsubscribe` 是否真的停止推送。
-4. v3 client 接口是否在主端口上(还是在单独端口)。
+4. v3 client 接口是否在主端口上(还是在单独端口)。s-01 实测:3.3.1 上在主端口 8848。
 5. 1.x 的 token 放请求头是否被接受。
 6. Nacos 重启后实例列表空窗的时长。
-7. Spring Boot 4 的依赖树与 `nacos-client` 3.3.x 的兼容性(Context7/codegraph 不可用时,用 `mvn dependency:tree` 验证)。
+7. Spring Boot 4 的依赖树与 `nacos-client` 3.3.x 的兼容性(Context7/codegraph 不可用时,用 `mvn dependency:tree` 验证)。骨架 worker 报告:Boot 4.2.0 × `nacos-client` 2.5.5 零冲突,gRPC / protobuf 已被 shade 进客户端 jar;3.3.x 客户端还没核。
 8. Kong 除 `default` 之外的 workspace(Enterprise)。
 9. 规模数据:实例数上限、每次对账耗时。
 10. 服务配了标签选择器时,HTTP 拉实例接口实际返回什么(2.7 节只是读源码推出来的)。
+11. token 真实过期后是不是 403、重新登录能否恢复(s-01 没调短 TTL)。
+
+s-01 指的是 `probes/s-01-nacos-instance-list.md`(源码分析员的 worker 记的 2.5.5 / 3.3.1 实测记录)。本文只转述结论,原始输出看那份记录。
 
 ---
 
@@ -208,3 +234,4 @@ if ((float) newHealthyCount / allInstances.size() <= threshold) {
 | 日期 | 改了什么 | 原因 |
 | --- | --- | --- |
 | 2026-11-30 | 2.2 节:改成「三个版本都不返回 `enabled=false`」,原先写反了;2.3 节补了分母的差异;新增 2.7 节(标签选择器) | 源码分析员指出 2.2 节与源码相反,重读 3.3.1 / 2.5.5 / 1.4.8 三个 tag 的源码确认 |
+| 2026-11-30 | 2.3 节:补上「保护阈值只对有元数据的服务生效」这个前提,原来写成对所有服务都成立;2.2 节、2.5 节、第四和第六节补了 s-01 的实测结果 | s-01 实测:纯实例注册的服务全不健康时原样返回 `healthy=false`;我回头读了源码,确认 `serviceMetadata == null` 时直接跳过保护逻辑 |
