@@ -2,7 +2,7 @@ spring:
   application:
     name: nacos-kong-sync
   datasource:
-    url: jdbc:sqlite:${NKS_DATA_DIR:./data}/nks.db
+    url: jdbc:sqlite:${nks.data-dir:./data}/nks.db
     driver-class-name: org.sqlite.JDBC
     hikari:
       # SQLite 单写者:连接池保持 1,写并发由应用层串行化

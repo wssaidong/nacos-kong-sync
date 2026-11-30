@@ -45,12 +45,14 @@ CREATE TABLE IF NOT EXISTS subscriptions (
     updated_at       TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
+-- upstream 名在一个 Kong 集群里唯一,不同 Kong 集群可以同名(设计第 6、11 节)
 CREATE TABLE IF NOT EXISTS subscription_services (
     subscription TEXT NOT NULL,
     service      TEXT NOT NULL,
+    kong_cluster TEXT NOT NULL,
     upstream     TEXT NOT NULL,
     PRIMARY KEY (subscription, service)
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS idx_sub_services_upstream
-    ON subscription_services (upstream);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sub_services_cluster_upstream
+    ON subscription_services (kong_cluster, upstream);

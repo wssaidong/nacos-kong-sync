@@ -46,6 +46,6 @@ class ApiResponseTest {
 
         assertThat(entity.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
         assertThat(entity.getBody().code()).isEqualTo(500);
-        assertThat(entity.getBody().message()).contains("IllegalStateException");
+        assertThat(entity.getBody().message()).isEqualTo("internal error");
     }
 }

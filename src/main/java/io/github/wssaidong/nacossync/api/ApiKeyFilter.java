@@ -5,6 +5,8 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -50,7 +52,13 @@ public class ApiKeyFilter extends OncePerRequestFilter {
         if (configuredKey.isEmpty()) {
             return false;
         }
-        return configuredKey.equals(request.getHeader(API_KEY_HEADER));
+        String provided = request.getHeader(API_KEY_HEADER);
+        if (provided == null) {
+            return false;
+        }
+        return MessageDigest.isEqual(
+                configuredKey.getBytes(StandardCharsets.UTF_8),
+                provided.getBytes(StandardCharsets.UTF_8));
     }
 
     private void reject(HttpServletResponse response) throws IOException {
