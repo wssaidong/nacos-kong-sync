@@ -1,6 +1,7 @@
 package io.github.wssaidong.nacossync.net;
 
 import java.net.http.HttpClient;
+import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
 import java.time.Duration;
@@ -45,7 +46,7 @@ public final class HttpClients {
             SSLContext context = SSLContext.getInstance("TLS");
             context.init(null, new TrustManager[] {trustAll}, new SecureRandom());
             return context;
-        } catch (Exception e) {
+        } catch (GeneralSecurityException e) {
             throw new IllegalStateException("TLS context unavailable", e);
         }
     }
