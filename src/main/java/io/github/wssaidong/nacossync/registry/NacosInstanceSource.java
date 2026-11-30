@@ -1,8 +1,8 @@
 package io.github.wssaidong.nacossync.registry;
 
-import io.github.wssaidong.nacossync.sync.InstanceSource;
 import io.github.wssaidong.nacossync.domain.Instance;
 import io.github.wssaidong.nacossync.domain.Registry;
+import io.github.wssaidong.nacossync.sync.InstanceSource;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -28,11 +28,7 @@ public final class NacosInstanceSource implements InstanceSource {
     private record Watched(String service, String group, Consumer<String> consumer) {}
 
     public NacosInstanceSource(
-            Registry registry,
-            String namespace,
-            String group,
-            NacosCredentials credentials,
-            NacosNotifier notifier) {
+            Registry registry, String namespace, String group, NacosCredentials credentials, NacosNotifier notifier) {
         this.registry = registry;
         this.namespace = namespace;
         this.group = group;
@@ -55,8 +51,10 @@ public final class NacosInstanceSource implements InstanceSource {
     @Override
     public List<Instance> listInstances(String service) {
         String path = listPath();
-        NacosCredentials.Resolved creds = credentials.resolve(registry).orElseThrow(
-                () -> new NacosRequestException("registry [" + registry.name() + "] credentials not resolvable"));
+        NacosCredentials.Resolved creds = credentials
+                .resolve(registry)
+                .orElseThrow(() ->
+                        new NacosRequestException("registry [" + registry.name() + "] credentials not resolvable"));
         boolean withAuth = !creds.username().isEmpty();
         if (withAuth && token == null) {
             login(creds);
@@ -67,8 +65,7 @@ public final class NacosInstanceSource implements InstanceSource {
             result = fetch(path, service);
         }
         if (result.status() != 200) {
-            throw new NacosRequestException(
-                    "instance list of [" + service + "] returned HTTP " + result.status());
+            throw new NacosRequestException("instance list of [" + service + "] returned HTTP " + result.status());
         }
         return registry.version().equals("3.x")
                 ? NacosInstanceParser.parseV3(result.body())
@@ -115,8 +112,8 @@ public final class NacosInstanceSource implements InstanceSource {
 
     private void login(NacosCredentials.Resolved creds) {
         synchronized (tokenLock) {
-            NacosHttpResult result =
-                    http.postForm("/v1/auth/users/login", Map.of("username", creds.username(), "password", creds.password()));
+            NacosHttpResult result = http.postForm(
+                    "/v1/auth/users/login", Map.of("username", creds.username(), "password", creds.password()));
             if (result.status() != 200) {
                 throw new NacosRequestException("login failed with HTTP " + result.status());
             }

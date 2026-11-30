@@ -14,13 +14,13 @@ public final class RegistryVersionDetector {
 
     public String detect(Registry registry) {
         NacosHttp http = new NacosHttp(registry);
-        int v3 = http
-                .get("/v3/client/ns/instance/list", Map.of("serviceName", PROBE_SERVICE), null)
+        int v3 = http.get("/v3/client/ns/instance/list", Map.of("serviceName", PROBE_SERVICE), null)
                 .status();
         if (v3 != 404) {
             return "3.x";
         }
-        int v2 = http.get("/v2/ns/instance/list", Map.of("serviceName", PROBE_SERVICE), null).status();
+        int v2 = http.get("/v2/ns/instance/list", Map.of("serviceName", PROBE_SERVICE), null)
+                .status();
         if (v2 != 404) {
             return "2.x";
         }

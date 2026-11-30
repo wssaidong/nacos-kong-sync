@@ -56,17 +56,23 @@ public final class NacosHttp {
         RuntimeException last = null;
         for (int i = 0; i < clients.size(); i++) {
             try {
-                return clients.get(i).get().uri(builder -> {
-                    builder.path(path);
-                    query.forEach(builder::queryParam);
-                    return builder.build();
-                }).headers(headers -> applyToken(headers, token)).exchange((request, response) -> {
-                    try (var stream = response.getBody()) {
-                        return new NacosHttpResult(
-                                response.getStatusCode().value(),
-                                stream == null ? "" : new String(stream.readAllBytes(), StandardCharsets.UTF_8));
-                    }
-                });
+                return clients.get(i)
+                        .get()
+                        .uri(builder -> {
+                            builder.path(path);
+                            query.forEach(builder::queryParam);
+                            return builder.build();
+                        })
+                        .headers(headers -> applyToken(headers, token))
+                        .exchange((request, response) -> {
+                            try (var stream = response.getBody()) {
+                                return new NacosHttpResult(
+                                        response.getStatusCode().value(),
+                                        stream == null
+                                                ? ""
+                                                : new String(stream.readAllBytes(), StandardCharsets.UTF_8));
+                            }
+                        });
             } catch (ResourceAccessException e) {
                 LOGGER.warn("registry [{}] address #{} unreachable, trying next", registry.name(), i + 1);
                 last = e;
@@ -92,7 +98,9 @@ public final class NacosHttp {
                             try (var stream = response.getBody()) {
                                 return new NacosHttpResult(
                                         response.getStatusCode().value(),
-                                        stream == null ? "" : new String(stream.readAllBytes(), StandardCharsets.UTF_8));
+                                        stream == null
+                                                ? ""
+                                                : new String(stream.readAllBytes(), StandardCharsets.UTF_8));
                             }
                         });
             } catch (ResourceAccessException e) {

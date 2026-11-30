@@ -24,7 +24,8 @@ public final class NacosCredentials {
         if (registry.username() == null || registry.username().isBlank()) {
             return Optional.of(new Resolved("", ""));
         }
-        return secrets.lookup(registry.secretEnv()).map(password -> new Resolved(registry.username().trim(), password));
+        return secrets.lookup(registry.secretEnv())
+                .map(password -> new Resolved(registry.username().trim(), password));
     }
 
     public record Resolved(String username, String password) {}

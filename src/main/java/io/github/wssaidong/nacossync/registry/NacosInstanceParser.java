@@ -36,7 +36,8 @@ final class NacosInstanceParser {
         JsonNode root = MAPPER.readTree(body);
         int code = root.path("code").asInt(0);
         if (code != 0) {
-            throw new NacosRequestException("instance list failed with code " + code + ": " + root.path("message").asText());
+            throw new NacosRequestException("instance list failed with code " + code + ": "
+                    + root.path("message").asText());
         }
         JsonNode data = root.path("data");
         List<Instance> instances = new ArrayList<>();
