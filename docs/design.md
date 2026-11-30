@@ -161,7 +161,7 @@ nacos-kong-sync 内部(Spring Boot)
 
 | 表 | 字段 | 说明 |
 | --- | --- | --- |
-| `kong_clusters` | `name` `admin_url` `auth_header` `secret_env` `options` `version` | `auth_header` 和 `secret_env`:调 Admin API 时带哪个请求头,值从哪里读。两个都留空表示不鉴权。`options` 里是 `timeout_sec`、`tls_insecure_skip_verify`。`version` 是新增时探测到的 Kong 版本。第一批只接受 3.x |
+| `kong_clusters` | `name` `admin_url` `auth_header` `secret_env` `options` `version` `readonly` | `auth_header` 和 `secret_env`:调 Admin API 时带哪个请求头,值从哪里读。两个都留空表示不鉴权。`options` 里是 `timeout_sec`、`tls_insecure_skip_verify`。`version` 是新增时探测到的 Kong 版本。第一批只接受 3.x。`readonly` 是这个集群的只读开关,默认 false,只读模式排第三阶段(附录 B);骨架 `V1__init.sql` 已按专列建 |
 | `registries` | `name` `addresses` `version` `transport` `poll_interval_sec` `username` `secret_env` `options` | `addresses` 是 `host:port` 列表,填主端口(默认 8848)。`version` 填 `1.x`、`2.x` 或 `3.x`,留空就自动探测。`transport` 是 `auto`、`push` 或 `poll`:2.x、3.x 默认用 gRPC 通知,1.x 只能轮询。`poll_interval_sec` 只对轮询生效,默认 10。`options` 里是 `context_path`(默认 `/nacos`)、`timeout_sec`、`tls_insecure_skip_verify` |
 | `subscriptions` | 见下表 | 一条订阅只读一个注册中心,只写一个 Kong 集群 |
 
@@ -802,7 +802,7 @@ public interface KongGateway {
 
 | 议题 | 别的方案 | 本版 | 理由 |
 | --- | --- | --- | --- |
-| 只读模式(`dry_run`) | 建议做成集群级开关 | 第一批不做,排第三阶段(附录 B) | 只读模式能降低第一次上线的风险,但要多一套「计划变更」的表达和指标。本版的等价保护是:拉不到就不写、空结果复查后再摘、归属只在建订阅时判定一次。若 owner 要,按集群级开关加,写在第 6 节 `kong_clusters.options` 里 |
+| 只读模式(`dry_run`) | 建议做成集群级开关 | 第一批不做,排第三阶段(附录 B) | 只读模式能降低第一次上线的风险,但要多一套「计划变更」的表达和指标。本版的等价保护是:拉不到就不写、空结果复查后再摘、归属只在建订阅时判定一次。若 owner 要,按集群级开关加:第 6 节 `kong_clusters` 加 `readonly` 专列(骨架 `V1__init.sql` 已按专列建),第三阶段和管理面一起做 |
 | `adopt_existing` 的粒度 | 放在服务级 | 放在订阅级 | 订阅是一个整体,同一订阅里有的服务接管、有的不接管会让归属校验变复杂。owner 要改的话是「一条订阅拆成两条」 |
 | 实例列表来源 | 2.x/3.x 也可用 SDK `getAllInstances(subscribe=false)` | 一律 HTTP 现拉 | 两套取数路径的行为差异更多,统一成一套更容易验证 |
 | 回调线程 | 继承 `AbstractEventListener` 覆写 `getExecutor()` 把事件丢到自己的线程池 | 回调只做「把服务名塞进队列」 | 回调里不做 IO、不阻塞、不抛异常;真正的 IO 在对账线程里,回调线程被慢 IO 拖住的影响也就没了 |
@@ -824,7 +824,7 @@ public interface KongGateway {
 
 另外:design-full 的 7.3(空结果)、8.5(保护阈值)、9.4(为什么用权重 0)三节已作废。8.5 按源码核对改成了本文件第 8 节「阈值只对显式建过的服务生效」;9.4 因 owner 定下第一批用 DELETE、且 2.8.1 实测推翻了「追加式」而作废;design-full 里的同类说法只作留档,以 `docs/evidence/kong-2.8.1-targets.md` 为准。
 
-逐条差异与取舍(实现阶段按这一栏做):
+逐条差异与取舍(实现阶段按这一栏做)。「本文件」一列记的是合并前 design.md 的写法,合并后正文以「取舍」一栏为准(例如状态已改成七种、空结果参数已是三档):
 
 | 议题 | 本文件 | design-full | 取舍 |
 | --- | --- | --- | --- |
@@ -832,7 +832,7 @@ public interface KongGateway {
 | 摘空后的状态 | 状态机 6 种 | 7 种,多一个 `drained` | **采纳**:`drained` 单独一种,便于区分「还在等宽限期」和「已经摘空」 |
 | upstream 什么时候建 | 拉实际时发现没有就先建 | 第一个 target 要加时才建 | **采纳 design-full**:服务名写错时不会留下空 upstream |
 | Kong 返回 401 / 403 | 没单独规定(按一般失败退避重试) | 这个集群停写 60 秒再试并告警 | **采纳 design-full**:鉴权问题重试没用,等 60 秒再试 |
-| 只读模式 | 第一批不做 | 按 Kong 集群的 `readonly` 开关,状态接口列出待写变更 | **采纳,但排到第三阶段**:要 `kong_clusters` 字段,和管理面一起做;Kong 客户端层先留接口 |
+| 只读模式 | 第一批不做 | 按 Kong 集群的 `readonly` 开关,状态接口列出待写变更 | **采纳,但排到第三阶段**:加 `kong_clusters.readonly` 专列(骨架已按专列建),和管理面一起做;Kong 客户端层先留接口 |
 | 版本探测 | 一次 v3 client 接口,404 就是 1.x 或 2.x | v3 → v2 → v1 逐级试 | **采纳 design-full,并按实测修正**:3.x 无 token 时返回的是 **403** 不是 404,所以规则是「试 v3 client → 200 或 403 = 3.x;404 → 试 v2 → 200 = 2.x;404 → 按 1.x 走 v1」。实测记录见 `docs/evidence/nacos-versions-2.5.5-vs-3.3.1.md` |
 | 撞名 | 归属冲突返回 409 | 同样 409 | 一致,不用改 |
 | 写 target 的顺序 | 先按 `id` PATCH,地址不在列表里才 POST;POST 409 就重读列表再走一遍 | 同样 | 一致,不用改 |
