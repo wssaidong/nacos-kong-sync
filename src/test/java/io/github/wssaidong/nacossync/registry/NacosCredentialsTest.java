@@ -16,15 +16,22 @@ class NacosCredentialsTest {
 
     private Registry registry(String username, String secretEnv) {
         return new Registry(
-                "reg-a", List.of("127.0.0.1:8848"), "2.x", RegistryTransport.AUTO, 10, username, secretEnv,
-                "/nacos", 5, false);
+                "reg-a",
+                List.of("127.0.0.1:8848"),
+                "2.x",
+                RegistryTransport.AUTO,
+                10,
+                username,
+                secretEnv,
+                "/nacos",
+                5,
+                false);
     }
 
     @Test
     void noUsernameMeansNoLogin() {
         NacosCredentials credentials = new NacosCredentials(new SecretLookup(name -> null, () -> null));
-        assertThat(credentials.resolve(registry(null, "TOKEN")))
-                .contains(new NacosCredentials.Resolved("", ""));
+        assertThat(credentials.resolve(registry(null, "TOKEN"))).contains(new NacosCredentials.Resolved("", ""));
     }
 
     @Test
@@ -45,7 +52,6 @@ class NacosCredentialsTest {
     void blankUsernameIgnoresSecretEnv() {
         Map<String, String> env = Map.of("TOKEN", "unused");
         NacosCredentials credentials = new NacosCredentials(new SecretLookup(env::get, () -> null));
-        assertThat(credentials.resolve(registry("  ", "TOKEN")))
-                .contains(new NacosCredentials.Resolved("", ""));
+        assertThat(credentials.resolve(registry("  ", "TOKEN"))).contains(new NacosCredentials.Resolved("", ""));
     }
 }

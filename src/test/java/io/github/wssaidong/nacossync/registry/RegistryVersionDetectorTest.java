@@ -49,7 +49,8 @@ class RegistryVersionDetectorTest {
 
     @Test
     void v3AnswerMeans3x() throws Exception {
-        server.enqueue(new MockResponse().setResponseCode(403).setBody("{\"code\":10001,\"message\":\"access denied\"}"));
+        server.enqueue(
+                new MockResponse().setResponseCode(403).setBody("{\"code\":10001,\"message\":\"access denied\"}"));
         assertThat(detector.detect(registry())).isEqualTo("3.x");
         assertThat(server.getRequestCount()).isEqualTo(1);
         assertThat(server.takeRequest().getPath()).startsWith("/nacos/v3/client/ns/instance/list");
