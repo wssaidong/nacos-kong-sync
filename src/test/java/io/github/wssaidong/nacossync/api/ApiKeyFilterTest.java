@@ -46,18 +46,15 @@ class ApiKeyFilterTest {
         ApiKeyFilter filter = new ApiKeyFilter("secret-key");
         AtomicBoolean passed = new AtomicBoolean(false);
 
-        filter.doFilter(request("/api/v1/subscriptions", "secret-key"), response,
-                (req, res) -> passed.set(true));
+        filter.doFilter(request("/api/v1/subscriptions", "secret-key"), response, (req, res) -> passed.set(true));
         assertThat(passed).isTrue();
 
         passed.set(false);
-        filter.doFilter(request("/api/v1/subscriptions", "wrong"), response,
-                (req, res) -> passed.set(true));
+        filter.doFilter(request("/api/v1/subscriptions", "wrong"), response, (req, res) -> passed.set(true));
         assertThat(passed).isFalse();
         assertThat(response.getStatus()).isEqualTo(401);
 
-        filter.doFilter(request("/api/v1/subscriptions", null), response,
-                (req, res) -> passed.set(true));
+        filter.doFilter(request("/api/v1/subscriptions", null), response, (req, res) -> passed.set(true));
         assertThat(passed).isFalse();
     }
 

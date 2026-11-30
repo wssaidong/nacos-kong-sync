@@ -16,11 +16,12 @@ import org.springframework.test.web.servlet.MockMvc;
 /**
  * 骨架验收:第 7 节的接口路径都在,统一 501;API Key 过滤器按第 12 节生效。
  */
-@SpringBootTest(properties = {
-        "spring.datasource.url=jdbc:sqlite:target/test-data/nks-web-test.db",
-        "nks.data-dir=target/test-data",
-        "nks.api-key=test-key-123"
-})
+@SpringBootTest(
+        properties = {
+            "spring.datasource.url=jdbc:sqlite:target/test-data/nks-web-test.db",
+            "nks.data-dir=target/test-data",
+            "nks.api-key=test-key-123"
+        })
 @AutoConfigureMockMvc
 class AdminApiWebTest {
 
@@ -54,8 +55,7 @@ class AdminApiWebTest {
 
     @Test
     void apiWithWrongKeyIsUnauthorized() throws Exception {
-        mockMvc.perform(get("/api/v1/registries").header(KEY_HEADER, "nope"))
-                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/registries").header(KEY_HEADER, "nope")).andExpect(status().isUnauthorized());
     }
 
     @Test

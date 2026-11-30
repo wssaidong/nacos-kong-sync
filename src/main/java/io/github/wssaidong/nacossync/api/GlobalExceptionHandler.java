@@ -31,8 +31,12 @@ public class GlobalExceptionHandler {
         return envelope(HttpStatus.METHOD_NOT_ALLOWED, "method not allowed");
     }
 
-    @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class,
-            MissingServletRequestParameterException.class, MethodArgumentTypeMismatchException.class})
+    @ExceptionHandler({
+        MethodArgumentNotValidException.class,
+        HttpMessageNotReadableException.class,
+        MissingServletRequestParameterException.class,
+        MethodArgumentTypeMismatchException.class
+    })
     public ResponseEntity<ApiResponse<Void>> handleBadRequest() {
         return envelope(HttpStatus.BAD_REQUEST, "invalid request");
     }

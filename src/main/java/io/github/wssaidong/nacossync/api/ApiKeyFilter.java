@@ -23,8 +23,9 @@ public class ApiKeyFilter extends OncePerRequestFilter {
     static final String API_KEY_HEADER = "X-API-Key";
     private static final String HEALTH_PREFIX = "/actuator/health";
     private static final byte[] UNAUTHORIZED_BODY = String.format(
-            "{\"success\":false,\"code\":%d,\"message\":\"missing or invalid API key\",\"data\":null}",
-            HttpStatus.UNAUTHORIZED.value()).getBytes();
+                    "{\"success\":false,\"code\":%d,\"message\":\"missing or invalid API key\",\"data\":null}",
+                    HttpStatus.UNAUTHORIZED.value())
+            .getBytes();
 
     private final String configuredKey;
 
@@ -39,8 +40,8 @@ public class ApiKeyFilter extends OncePerRequestFilter {
     }
 
     @Override
-    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
-            FilterChain chain) throws ServletException, IOException {
+    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+            throws ServletException, IOException {
         if (!isAuthorized(request)) {
             reject(response);
             return;
@@ -57,8 +58,7 @@ public class ApiKeyFilter extends OncePerRequestFilter {
             return false;
         }
         return MessageDigest.isEqual(
-                configuredKey.getBytes(StandardCharsets.UTF_8),
-                provided.getBytes(StandardCharsets.UTF_8));
+                configuredKey.getBytes(StandardCharsets.UTF_8), provided.getBytes(StandardCharsets.UTF_8));
     }
 
     private void reject(HttpServletResponse response) throws IOException {

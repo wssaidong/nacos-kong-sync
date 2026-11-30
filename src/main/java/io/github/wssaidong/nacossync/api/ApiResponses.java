@@ -8,12 +8,11 @@ import org.springframework.http.ResponseEntity;
  */
 final class ApiResponses {
 
-    private static final ResponseEntity<ApiResponse<Void>> NOT_IMPLEMENTED =
-            ResponseEntity.status(HttpStatus.NOT_IMPLEMENTED)
-                    .body(ApiResponse.error(HttpStatus.NOT_IMPLEMENTED.value(), "not implemented yet"));
+    private static final ResponseEntity<ApiResponse<Void>> NOT_IMPLEMENTED = ResponseEntity.status(
+                    HttpStatus.NOT_IMPLEMENTED)
+            .body(ApiResponse.error(HttpStatus.NOT_IMPLEMENTED.value(), "not implemented yet"));
 
-    private ApiResponses() {
-    }
+    private ApiResponses() {}
 
     static ResponseEntity<ApiResponse<Void>> notImplemented() {
         return NOT_IMPLEMENTED;

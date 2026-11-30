@@ -41,8 +41,7 @@ class ApiResponseTest {
     @Test
     void unexpectedExceptionsBecome500Envelope() {
         GlobalExceptionHandler handler = new GlobalExceptionHandler();
-        ResponseEntity<ApiResponse<Void>> entity =
-                handler.handleUnexpected(new IllegalStateException("boom"));
+        ResponseEntity<ApiResponse<Void>> entity = handler.handleUnexpected(new IllegalStateException("boom"));
 
         assertThat(entity.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
         assertThat(entity.getBody().code()).isEqualTo(500);

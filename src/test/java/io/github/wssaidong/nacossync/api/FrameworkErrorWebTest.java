@@ -18,11 +18,12 @@ import org.springframework.test.web.servlet.MockMvc;
  * 框架异常保持本来状态码并套统一外壳:未知路径 404、方法不对 405;
  * 意外异常兜底 500 且消息不暴露异常类名。
  */
-@SpringBootTest(properties = {
-        "spring.datasource.url=jdbc:sqlite:target/test-data/nks-error-test.db",
-        "nks.data-dir=target/test-data",
-        "nks.api-key=test-key-123"
-})
+@SpringBootTest(
+        properties = {
+            "spring.datasource.url=jdbc:sqlite:target/test-data/nks-error-test.db",
+            "nks.data-dir=target/test-data",
+            "nks.api-key=test-key-123"
+        })
 @AutoConfigureMockMvc
 class FrameworkErrorWebTest {
 
@@ -53,8 +54,7 @@ class FrameworkErrorWebTest {
     @Test
     void unexpectedExceptionBecomes500WithoutClassName() {
         GlobalExceptionHandler handler = new GlobalExceptionHandler();
-        ResponseEntity<ApiResponse<Void>> entity =
-                handler.handleUnexpected(new RuntimeException("boom"));
+        ResponseEntity<ApiResponse<Void>> entity = handler.handleUnexpected(new RuntimeException("boom"));
 
         assertThat(entity.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
         assertThat(entity.getBody().code()).isEqualTo(500);
