@@ -1,0 +1,26 @@
+spring:
+  application:
+    name: nacos-kong-sync
+  datasource:
+    url: jdbc:sqlite:${NKS_DATA_DIR:./data}/nks.db
+    driver-class-name: org.sqlite.JDBC
+    hikari:
+      # SQLite 单写者:连接池保持 1,写并发由应用层串行化
+      maximum-pool-size: 1
+      minimum-idle: 1
+
+server:
+  port: 8080
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      show-details: never
+
+nks:
+  api-key: ${NKS_API_KEY:}
+  data-dir: ${NKS_DATA_DIR:./data}
