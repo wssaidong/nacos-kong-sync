@@ -8,7 +8,10 @@
   <module name="FileLength">
     <property name="max" value="800"/>
   </module>
+  <!-- 设计要求「监听器自己 catch 住所有异常」,合理写法用 @SuppressWarnings("IllegalCatch") 点名豁免。 -->
+  <module name="SuppressWarningsFilter"/>
   <module name="TreeWalker">
+    <module name="SuppressWarningsHolder"/>
     <module name="MethodLength">
       <property name="max" value="50"/>
     </module>
