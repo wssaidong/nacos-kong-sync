@@ -21,6 +21,7 @@
 | 语言 | Java 21 + Spring Boot 4 + Maven |
 | 仓库 | GitHub 新公开仓库 `wssaidong/nacos-kong-sync`,Apache-2.0,只放通用代码 |
 | 第一批范围 | 单副本;按服务名精确订阅 |
+| Kong 版本 | 第一批只支持 Kong 3.x(owner 2026-11-30 定)。实例下线用 `DELETE`;2.x 放第二批 |
 
 **还剩一件要你定**:服务一个可用实例都不剩时,Kong 上的 target 怎么处理。本版做成订阅上的一个参数 `empty_grace_sec`,默认 300(等 5 分钟再摘),三种取值都在下面第 8 节写清。你在 Item 3 上点一个即可,不影响别的设计。
 
@@ -29,7 +30,7 @@
 1. Nacos 推送「某服务变了」。1.x 没有推送,由定时器触发。
 2. 等 500ms,把这期间同一个服务的多次变化合成一次。
 3. 现拉这个服务的可用实例(期望),再拉 Kong 上对应 upstream 的当前 targets(实际)。
-4. 有差异才写 Kong:新地址 POST;权重变了或实例下线,用 PATCH 把这个地址的权重改成新值,下线是 0。
+4. 有差异才写 Kong:新地址 POST;权重变了用 PATCH;实例下线用 DELETE 把这个地址的记录删掉。
 5. 此外每 30 秒把所有服务对账一遍。推送丢了,下一次对账会补上。
 
 **名词**
@@ -63,6 +64,7 @@
 - 不做多副本、不做通配符订阅、不做一份订阅写多个 Kong 集群。
 - 不合并多个 Nacos 里同名服务的实例。
 - 不做实例全部不健康就摘光 target(理由见第 8 节「保护阈值」)。
+- 不支持 Kong 2.x:第一批只支持 3.x(理由见第 10 节)。
 
 ## 3. 需求
 
@@ -70,7 +72,7 @@
 
 | 编号 | 需求 | 验收口径 |
 | --- | --- | --- |
-| F1 | 登记、修改、删除 Kong 集群 | 新增时连一次 Admin API 并记下版本 |
+| F1 | 登记、修改、删除 Kong 集群 | 新增时连一次 Admin API 并记下版本;不是 3.x 拒绝登记 |
 | F2 | 登记、修改、删除 Nacos 注册中心 | 新增时探测版本,并用一次真实查询验凭据 |
 | F3 | 新增、修改、停用、删除订阅 | 订阅里可列多个服务,每个服务可指定 upstream 名 |
 | F4 | 实例变化同步到 Kong | 新实例 1 秒内出现;下线 1 秒内摘除(1.x 在轮询周期内) |
@@ -159,7 +161,7 @@ nacos-kong-sync 内部(Spring Boot)
 
 | 表 | 字段 | 说明 |
 | --- | --- | --- |
-| `kong_clusters` | `name` `admin_url` `auth_header` `secret_env` `options` `version` | `auth_header` 和 `secret_env`:调 Admin API 时带哪个请求头,值从哪里读。两个都留空表示不鉴权。`options` 里是 `timeout_sec`、`tls_insecure_skip_verify`。`version` 是新增时探测到的 Kong 版本 |
+| `kong_clusters` | `name` `admin_url` `auth_header` `secret_env` `options` `version` | `auth_header` 和 `secret_env`:调 Admin API 时带哪个请求头,值从哪里读。两个都留空表示不鉴权。`options` 里是 `timeout_sec`、`tls_insecure_skip_verify`。`version` 是新增时探测到的 Kong 版本。第一批只接受 3.x |
 | `registries` | `name` `addresses` `version` `transport` `poll_interval_sec` `username` `secret_env` `options` | `addresses` 是 `host:port` 列表,填主端口(默认 8848)。`version` 填 `1.x`、`2.x` 或 `3.x`,留空就自动探测。`transport` 是 `auto`、`push` 或 `poll`:2.x、3.x 默认用 gRPC 通知,1.x 只能轮询。`poll_interval_sec` 只对轮询生效,默认 10。`options` 里是 `context_path`(默认 `/nacos`)、`timeout_sec`、`tls_insecure_skip_verify` |
 | `subscriptions` | 见下表 | 一条订阅只读一个注册中心,只写一个 Kong 集群 |
 
@@ -190,7 +192,7 @@ nacos-kong-sync 内部(Spring Boot)
 
 | 方法 | 路径 | 作用 |
 | --- | --- | --- |
-| POST、GET | `/api/v1/kong-clusters` | 新增、列出 Kong 集群。新增和修改时连一次 Admin API,记下版本 |
+| POST、GET | `/api/v1/kong-clusters` | 新增、列出 Kong 集群。新增和修改时连一次 Admin API,记下版本;不是 3.x 返回 422 |
 | GET、PUT、DELETE | `/api/v1/kong-clusters/{name}` | 查、改、删 |
 | GET | `/api/v1/kong-clusters/{name}/status` | 连通性、Kong 版本、挂在它上面的订阅状态 |
 | POST、GET | `/api/v1/registries` | 新增、列出注册中心。新增和修改时连一次:探测版本,用一次真实查询验凭据 |
@@ -238,22 +240,22 @@ POST /api/v1/subscriptions
 2. 合并:等 500ms。这期间同一个服务的多次触发只做一轮。
 3. 读凭据。读不到就把订阅标成 `unconfigured`,这一轮结束。
 4. 拉期望:一次 HTTP 请求。只留 `healthy`、`enabled` 都为 true 且权重大于 0 的实例,权重按第 6 节的规则换算。
-5. 拉实际:upstream 不存在就先新建(规则见第 10 节)。然后 `GET /upstreams/{u}/targets`,分页拉全,得到「地址 → 权重」。权重大于 0 的算在线。
+5. 拉实际:upstream 不存在就先新建(规则见第 10 节)。然后 `GET /upstreams/{u}/targets`,分页拉全,得到「地址 → 权重」。本组件不写权重 0,离线的地址直接删记录。
 6. 比较,先加后减:
    - 期望里有、实际里没有:POST 这个地址,带权重。
-   - 两边都有、权重不一样:PATCH 这个地址的权重。
-   - 实际里在线、期望里没有:PATCH 权重为 0。
+   - 两边都有、权重不一样:PATCH 这个地址的权重。实际里的权重是 0(别人手工设的)也算不一样。
+   - 实际里有、期望里没有:DELETE 这个地址的记录。
    - 两边一样:不写。
 7. 第 4 步或第 5 步任何一次失败:这个服务这一轮不写 Kong,状态记为 `error`,按 1 秒、2 秒、4 秒退避重试,最长 30 秒一次。同一订阅里别的服务不受影响。
 
 **从「有」变成「空」**
 
-期望为空,而 Kong 上这个 upstream 还有在线的 target:
+期望为空,而 Kong 上这个 upstream 还有 target:
 
 - 5 秒后再拉一次。还是空,才开始计时。
-- 计时满 `empty_grace_sec` 才摘:到期之后,在一轮拉到空的对账里,把全部在线 target 的权重改成 0。值是 0 就复查后马上摘,是 -1 就不摘。
+- 计时满 `empty_grace_sec` 才摘:到期之后,在一轮拉到空的对账里,把全部 target 的记录删除。值是 0 就复查后马上摘,是 -1 就不摘。
 - 等待期间拉到非空,计时作废。拉失败按失败处理,不动 Kong,计时不变。
-- Kong 上本来就没有在线 target(比如名字写错,或者服务还没部署):没有东西可摘,只把状态记为 `empty`。
+- Kong 上本来就没有 target(比如名字写错,或者服务还没部署):没有东西可摘,只把状态记为 `empty`。
 
 **保护阈值**(Nacos 自己的规则)
 
@@ -364,7 +366,8 @@ POST /api/v1/subscriptions
 | upstream 是本组件新建的,`upstream_config` 改了 | 改 upstream 配置 |
 | upstream 是接管来的 | 加上本组件的标签,之后只写 target。不改它原来的配置,算法、健康检查都保留 |
 | 新地址 | `POST /upstreams/{u}/targets`,带 `target`、`weight` |
-| 改权重,或者下线 | `PATCH /upstreams/{u}/targets/{id}`,带 `weight`。下线是 0 |
+| 改权重 | `PATCH /upstreams/{u}/targets/{id}`,带 `weight` |
+| 实例下线 | `DELETE /upstreams/{u}/targets/{id}`,把这个地址的记录删掉 |
 | 停用或删除订阅 | 什么都不动 |
 
 **写一个地址**
@@ -375,15 +378,20 @@ POST /api/v1/subscriptions
 4. PATCH 返回 404:有人删了这个地址。回到第 2 步。
 5. 只重来一次,还不行就留给下一轮。
 
+**删一个地址**
+
+1. `DELETE /upstreams/{u}/targets/{id}`,`id` 用列表里的。
+2. 返回 404:别人已经删了,当作完成。
+
 **Kong 这边的实际行为**
 
-- Kong 3.x 里一个地址只有一条记录。重复 POST 返回 409,PATCH 原地修改,不新增记录。
-- Kong 2.x 是追加式的:记录一条条累加,查列表返回每个地址最新的一条。同一个地址再 POST 是原地更新,不返回 409。上面的写法在 2.x 上同样成立。
-- `GET /upstreams/{u}/targets` 返回每个地址的记录,权重为 0 的也返回。真正生效的是权重大于 0 的。不带 `size` 每页 100 条,`size` 最大 1000,跟着返回的 `next` 翻到空为止。
+- Kong 3.x 里一个地址只有一条记录。重复 POST 返回 409,PATCH 原地修改,不新增记录;DELETE 把这条记录删掉。删掉之后同一个地址能不能重新 POST,由阶段一实测确认(第 14 节)。
+- Kong 2.x 是追加式的:记录一条条累加,查列表返回每个地址最新的一条;删掉最新一条,更早的记录会重新生效。所以第一批的写法只适用于 3.x,2.x 的接入放第二批(下线要用权重 0)。
+- `GET /upstreams/{u}/targets` 返回每个地址的记录,权重为 0 的也返回,真正生效的是权重大于 0 的。本组件不写权重 0,离线的地址直接删记录。不带 `size` 每页 100 条,`size` 最大 1000,跟着返回的 `next` 翻到空为止。
 - 全局的 `GET /targets` 在 3.x 已经停用,只能查 `GET /upstreams/{u}/targets`。
 - 没有「一次替换全部 target」的接口,只能逐个写。
-- 下线用权重 0,不用 DELETE。DELETE 是把这个地址的记录删掉,3.x 上也能用;但 2.x 上删掉最新一条后,更早的记录会重新生效。统一用权重 0。
-- IPv6 地址 Kong 会改写成补零的小写形式。和期望比较之前先归一化,PATCH 一律用列表里的 `id`。
+- 下线用 DELETE,不用权重 0(owner 2026-11-30 定:第一批只支持 Kong 3.x)。用权重 0 的话,每下线一个地址就多一行,一直留在列表里,实例每换一次 IP 列表就长一行。用 DELETE 之后,列表里就是期望的实例,没有「权重 0 算不算在线」的歧义。原来选权重 0 只是为了兼容 Kong 2.x。
+- IPv6 地址 Kong 会改写成补零的小写形式。和期望比较之前先归一化,PATCH 和 DELETE 一律用列表里的 `id`。
 - 不带请求体的 GET、DELETE 不要加 `Content-Type: application/json`,Kong 会返回 500。
 - 多节点的 Kong(DB 模式):写入在接到请求的那个节点立即生效,其它节点靠集群事件同步。
 - upstream 名必须是合法主机名:不能是 IP,不能带端口,每一段不能以 `-` 结尾。标签里不能有逗号和斜杠。
@@ -395,8 +403,8 @@ POST /api/v1/subscriptions
   - 不存在:新建。
   - 已经有订阅在管:409。
   - 带 `nacos-sync` 标签,但没有订阅在管(订阅删了留下的):直接接手。
-  - 其它情况,也就是手工建的或别的工具建的:要用它必须显式写名字(第 11 节)并带 `adopt_existing: true`,否则 409。接管后原有的手工 target 会被摘掉,所以这一步必须是你明确要的。
-- 本组件新建的 upstream 完全跟着 Nacos 走:在线但不在期望里的 target,包括手工加的,都会被置为权重 0。要放手工 target,用别的 upstream。
+  - 其它情况,也就是手工建的或别的工具建的:要用它必须显式写名字(第 11 节)并带 `adopt_existing: true`,否则 409。接管后原有的手工 target 会被删除,所以这一步必须是你明确要的。
+- 本组件新建的 upstream 完全跟着 Nacos 走:不在期望里的 target,包括手工加的,都会被删除。要放手工 target,用别的 upstream。
 - upstream 被人手工删了:下一轮对账重建并回填。
 
 ## 11. 命名与归属
@@ -468,7 +476,7 @@ POST /api/v1/subscriptions
 | 两条拉实例接口 | 在 v1.4.6、v2.5.5、v3.3.1 上,不鉴权和开鉴权各调一遍:`serviceName` 怎么传,`namespaceId=public` 怎么传,token 过期是不是 403,实例全部不健康时返回什么,服务不存在时返回什么,`enabled=false` 的实例返不返回 | 第 9 节「实例怎么拉」定稿 |
 | Nacos 重启后列表空多久 | 停掉再起一个 Nacos,记录从恢复到实例重新出现的时间 | `empty_grace_sec` 的默认值合不合适 |
 | 版本探测和 1.x | 对三个版本各请求一次 v3 client 接口,看状态码;对 v1.4.6 建 gRPC 客户端,看报什么错、多久失败 | 探测规则 |
-| Kong 的 target 行为 | 本地 Kong 上建一个临时 upstream:PATCH 改权重;权重 0 能否摘除;DELETE 之后同一地址能否重新 POST;IPv6 地址的写法;写入到代理生效的延迟。测完删除 | 第 10 节最终定稿 |
+| Kong 的 target 行为 | 本地 Kong 上建一个临时 upstream:DELETE 之后流量多久停、同一地址能否重新 POST(第一批的下线方式,重点);PATCH 改权重;IPv6 地址的写法;写入到代理生效的延迟。测完删除 | 第 10 节最终定稿 |
 | SQLite | WAL 模式下并发读写;进程被杀后重启不丢数据;迁移脚本重复执行不报错 | 存储层可用 |
 
 **再做端到端**
@@ -483,7 +491,7 @@ POST /api/v1/subscriptions
 8. 把一个实例的权重改成 0:它的 target 被摘掉;改回来后加回。
 9. 停掉 Nacos A:A 上的订阅状态变成 `error`,Kong targets 不变;B 上的订阅照常。恢复后自动追平。
 10. 停掉 Kong 乙:乙上的订阅状态变成 `error`,Kong 甲不动,甲上的订阅照常。恢复后自动追平。
-11. 往归订阅管的 upstream 手工加一个 target:下一轮对账被置为权重 0。
+11. 往归订阅管的 upstream 手工加一个 target:下一轮对账被删除。
 12. Nacos 上服务缩到 0 个实例:状态变成 `empty`,等满 `empty_grace_sec` 后 targets 全部摘除。等待期间实例回来,就不摘。
 13. Nacos 上服务的实例全部翻成不健康:targets 不变(保护阈值)。
 14. 停用、删除订阅:同步停止,upstream 保留。
@@ -525,7 +533,7 @@ POST /api/v1/subscriptions
 | 1.x 只有轮询 | 延迟最多一个轮询周期,默认 10 秒 |
 | 凭据集中 | 不落库、受控网络、API Key 必填、审计日志 |
 | 升级组件影响所有 Kong 集群 | 升级期间 Kong 保留最后一刻的 targets,流量不断 |
-| Kong 2.x 的 target 记录只增不减 | 只在变化时写。清理功能放第二批,只对 2.x 有意义 |
+| 线上有 Kong 2.x 的集群 | 第一批只支持 3.x:登记 Kong 集群时读到不是 3.x 就拒绝(422)。在 2.x 上用 DELETE 会让更早的记录重新生效,所以不做「能用但不保证」。2.x 支持放第二批 |
 | Kong 是 Enterprise,并且用了 default 以外的 workspace | 第一批没有 workspace 字段。是这种情况的话,`kong_clusters` 要加一个 `workspace` 字段 |
 | 许可 | 新仓库 Apache-2.0。只参考思路,不复制代码。移植 Higress 或 discovery-syncer-python 的代码时,保留它们的许可声明 |
 
@@ -541,7 +549,7 @@ POST /api/v1/subscriptions
 - 按 metadata 把实例拆到不同 upstream,做灰度分组。
 - 实例全部不健康时摘光 target。
 - 删除订阅时顺带摘除或删除 upstream;清理带 `nacos-sync` 标签、已经没人管的 upstream。
-- 清理 Kong 2.x 的 target 历史记录。
+- 支持 Kong 2.x:下线改用权重 0(2.x 上 DELETE 会让更早的记录重新生效),并清理只增不减的 target 历史记录。
 - Kong Enterprise 的 workspace、RBAC token。
 - 管理界面、YAML 导入导出。
 - 创建 Service、Route。
@@ -586,6 +594,7 @@ public interface KongGateway {
     Map<String, Target> listTargets(String upstream);
     void addTarget(String upstream, String target, int weight);
     void setTargetWeight(String upstream, String targetId, int weight);
+    void removeTarget(String upstream, String targetId);
 }
 ```
 
@@ -630,14 +639,19 @@ public interface KongGateway {
 | --- | --- | --- | --- |
 | 1 | 实例全空时 target 怎么处理 | 做成订阅参数 `empty_grace_sec`,默认 300 | 先按 300 实现,以后改参数不改代码 |
 | 2 | 线上 Nacos 的实际版本 | 未知 | 实测阶段问 owner,矩阵里补上 |
-| 3 | 线上 Kong 的实际版本、是否 Enterprise、是否有非 `default` 的 workspace | 未知 | 同上;有 workspace 就给 `kong_clusters` 加 `workspace` 字段 |
+| 3 | 线上 Kong 的实际版本、是否 Enterprise、是否有非 `default` 的 workspace | 版本已定:第一批只支持 Kong 3.x(2026-11-30)。是否 Enterprise、有没有非 `default` 的 workspace 仍未知 | 同上;有 workspace 就给 `kong_clusters` 加 `workspace` 字段 |
 | 4 | 规模(几个 Kong 集群、几个注册中心、多少服务) | 未知 | 决定对账间隔和并发上限要不要做成可配 |
+
+**开工后按 owner 的决定改掉的点**
+
+| 议题 | 原来怎么写 | 现在 | 依据 |
+| --- | --- | --- | --- |
+| Kong 版本与实例下线 | 兼容 Kong 2.x,下线用权重 0 | 第一批只支持 Kong 3.x,下线用 `DELETE`;登记 2.x 集群返回 422 | owner 2026-11-30 在 Item 3 上选「只支持 Kong 3.x」。第 1、2、3、6、7、8、10、14、16、17、18 节已同步修改 |
 
 **其它几份方案里与本版不同、但本版没采纳的点(记在这里,实现时不混着做)**
 
 | 议题 | 别的方案 | 本版 | 理由 |
 | --- | --- | --- | --- |
-| 实例下线 | 用 `DELETE` 物理删除 | `PATCH` 权重 0 | Kong 3.x 两者在流量上等价;2.x 上 DELETE 掉最新一条会让更早的记录重新生效,权重 0 在两代大版本都安全。代价是 3.x 上会留下权重 0 的历史行,清理放第二批 |
 | 只读模式(`dry_run`) | 建议做成集群级开关 | 第一批不做 | 只读模式能降低第一次上线的风险,但要多一套「计划变更」的表达和指标。本版的等价保护是:拉不到就不写、空结果复查后再摘、归属只在建订阅时判定一次。若 owner 要,按集群级开关加,写在第 6 节 `kong_clusters.options` 里 |
 | `adopt_existing` 的粒度 | 放在服务级 | 放在订阅级 | 订阅是一个整体,同一订阅里有的服务接管、有的不接管会让归属校验变复杂。owner 要改的话是「一条订阅拆成两条」 |
 | 实例列表来源 | 2.x/3.x 也可用 SDK `getAllInstances(subscribe=false)` | 一律 HTTP 现拉 | 两套取数路径的行为差异更多,统一成一套更容易验证 |
@@ -656,7 +670,7 @@ public interface KongGateway {
 | `docs/design.md`(本文件) | CCode | **开工依据**。owner 在群里收到的那一版(Java),第 14 节带八项实测清单,附录 A 是开工记录 |
 | `docs/design-full-2026-11-30.md` | 源码分析员合并群里的四份方案 | **完整参考**。多了故障分析、容量与性能、上线运维流程、需求追溯、证据清单和名词表;主体沿用更早的 Go 修订版并翻成 Java |
 
-两版的核心结论一致:只写 Upstream + Targets;期望 = `healthy` 且 `enabled` 且权重大于 0;新地址 POST、权重变化和下线用 PATCH(按列表里的 `id` 原地改);空结果先复查再按宽限期摘;只写有差异的;拉取失败不动 Kong。**冲突以本文件为准**;源码核对结论看 `docs/verified-facts.md`,实测结论看 `probes/`。
+两版的核心结论一致:只写 Upstream + Targets;期望 = `healthy` 且 `enabled` 且权重大于 0;新地址 POST、权重变化用 PATCH、下线用 DELETE(都按列表里的 `id` 操作);空结果先复查再按宽限期摘;只写有差异的;拉取失败不动 Kong。**冲突以本文件为准**;源码核对结论看 `docs/verified-facts.md`,实测结论看 `probes/`。
 
 逐条差异与取舍(实现阶段按这一栏做):
 

@@ -12,6 +12,7 @@
 一个独立运行的服务。你通过它的管理 API 登记 Nacos 注册中心、Kong 集群和订阅,它把订阅服务的可用实例写成 Kong 的 Upstream 和 Targets。
 
 - 只写 Upstream 和 Targets。Service、Route 仍然由原来的流程管理。
+- Kong 第一批只支持 3.x(实例下线用 DELETE);2.x 放第二批。
 - Nacos 1.x、2.x、3.x 同时接入:2.x/3.x 用官方 Java 客户端收「变了」的信号,实例列表每次用 HTTP 现拉;1.x 只有 HTTP 轮询。
 - 组件自带管理 API(API Key 鉴权)和 SQLite 存储,一个实例集中管多个 Kong 集群。
 - 组件挂了不影响流量:Kong 保留最后一刻的 targets。
