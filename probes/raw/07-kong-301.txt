@@ -1,0 +1,45 @@
+[08:56:25.584] admin=http://localhost:18001 proxy=http://localhost:18008
+[08:56:25.655] admin /status -> 200
+[08:56:25.696] POST /upstreams nks-probe-a-1a229f3fd39 -> 201
+[08:56:25.742] POST /services -> 201
+[08:56:25.785] POST /routes -> 201
+[08:56:25.785] sleeping 3s before writing targets (clean path)
+[08:56:28.857] POST target 127.0.0.1:59999 -> 201
+[08:56:28.902] POST target 127.0.0.1:8001 -> 201
+[08:56:28.902] targets written 116ms after upstream create
+[08:56:28.995] immediately after targets: 10 req -> ok=0 fail=10
+[08:56:32.575] LATENCY-A targets->traffic: firstSuccess=3305ms allOk=3578ms (from targets POST)
+[08:56:32.611] POST /upstreams nks-probe-b-1a229f4183f -> 201
+[08:56:32.634] POST /services -> 201
+[08:56:32.660] POST /routes -> 201
+[08:56:32.683] POST target 127.0.0.1:59999 -> 201
+[08:56:32.700] POST target 127.0.0.1:8001 -> 201
+[08:56:32.834] [race] immediately after targets: 10 req -> ok=10 fail=0
+[08:56:33.005] LATENCY-B (race) targets->traffic: firstSuccess=171ms allOk=171ms
+[08:56:33.065] ids: dead=dcc4c408-0d87-44bd-860e-fb8bb6258712 alive=a94e6cdf-75b2-4dd4-a007-0bb6935b8b30
+[08:56:33.082] targets [before weight change]: 127.0.0.1:8001(w1) 127.0.0.1:59999(w1) 
+[08:56:33.106] PATCH dead weight=0 -> 200
+  body: {"upstream":{"id":"fd74bd18-ae3f-46af-b568-4ba9762596ec"},"created_at":1796000188.874,"target":"127.0.0.1:59999","tags":null,"id":"dcc4c408-0d87-44bd-860e-fb8bb6258712","weight":0}
+[08:56:33.239] LATENCY-C1 weight=0 -> traffic out: 132ms
+[08:56:33.251] targets [after weight=0]: 127.0.0.1:8001(w1) 127.0.0.1:59999(w0) 
+[08:56:33.268] PATCH dead weight=1 -> 200
+[08:56:33.414] LATENCY-C2 weight=1 -> traffic back: 146ms
+[08:56:33.440] DELETE target 127.0.0.1:8001 -> 204
+[08:56:33.491] GET deleted target by address -> 404
+[08:56:33.519] re-POST same address -> 201
+  body: {"upstream":{"id":"fd74bd18-ae3f-46af-b568-4ba9762596ec"},"created_at":1796000193.539,"target":"127.0.0.1:8001","tags":null,"id":"3404826d-cda8-4c7b-ae67-a8c0537ce6f6","weight":1}
+[08:56:33.948] LATENCY-D re-POST -> traffic: 429ms
+[08:56:33.987] POST target [::1]:8001 -> 201
+  body: {"upstream":{"id":"fd74bd18-ae3f-46af-b568-4ba9762596ec"},"created_at":1796000194,"target":"[0000:0000:0000:0000:0000:0000:0000:0001]:8001","tags":null,"id":"15bd82d0-bfd4-4978-b365-7d3c7759fe15","weight":1}
+[08:56:34.001] GET target by original string -> 404
+[08:56:34.012] ipv6 target id(normalized)=15bd82d0-bfd4-4978-b365-7d3c7759fe15
+[08:56:34.039] PATCH ipv6 by id weight=0 -> 200
+[08:56:34.051] DELETE ipv6 by id -> 204
+[08:56:36.661] all-zero baseline: 10 req -> ok=0 fail=10
+[08:56:36.692] POST new alive target [::1]:8001 -> 201 (POST took 31ms)
+[08:56:51.886] LATENCY-F new-target -> traffic: NOT reached in 15s
+[08:56:51.911] DELETE /upstreams/nks-probe-a-1a229f3fd39 -> 204
+[08:56:51.935] DELETE /upstreams/nks-probe-b-1a229f4183f -> 204
+[08:56:51.961] DELETE /routes -> 204 / 204
+[08:56:52.036] DELETE /services -> 204 / 204
+[08:56:52.058] verify upstreams gone -> 404 / 404

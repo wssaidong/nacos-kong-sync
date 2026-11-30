@@ -1,0 +1,12 @@
+[09:04:45.526] creating NamingService server=127.0.0.1:18848 ns=public user=nacos svcs=[nks-probe-svcA] (client=see classpath)
+SLF4J(I): Connected with provider of type [ch.qos.logback.classic.spi.LogbackServiceProvider]
+SLF4J(W): A number (1) of logging calls during the initialization phase have been intercepted and are
+SLF4J(W): now being replayed. These are subject to the filtering rules of the underlying logging system.
+SLF4J(W): See also https://www.slf4j.org/codes.html#replay
+11月 30, 2026 9:04:49 上午 com.alibaba.nacos.shaded.io.grpc.netty.shaded.io.grpc.netty.TcpMetrics loadEpollInfo
+信息: Epoll available during static init of TcpMetrics:false
+[09:04:49.490] NamingService created in 3960ms
+[09:04:53.187] subscribed svc=nks-probe-svcA
+[09:04:53.291] reg nks-probe-svcA 10.0.0.1:18001 ok in 103ms
+[09:04:56.229] shutDown ok in 74ms
+[09:04:56.232] bye
