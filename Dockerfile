@@ -9,7 +9,7 @@ RUN ./mvnw -B -ntp -q dependency:go-offline
 COPY src ./src
 RUN ./mvnw -B -ntp -DskipTests package
 
-FROM eclipse-temurin:21-jre
+FROM eclipse-temurin:25-jre
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/* \
