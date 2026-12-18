@@ -84,4 +84,17 @@ public final class Registry {
     public boolean tlsInsecureSkipVerify() {
         return tlsInsecureSkipVerify;
     }
+
+    /**
+     * 实际使用的变化通知通道:显式指定的优先;auto 时 1.x 轮询,2.x/3.x 推送。
+     */
+    public String effectiveTransport() {
+        if (transport == RegistryTransport.POLL) {
+            return "poll";
+        }
+        if (transport == RegistryTransport.PUSH) {
+            return "push";
+        }
+        return "1.x".equals(version) ? "poll" : "push";
+    }
 }

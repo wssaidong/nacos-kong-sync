@@ -1,5 +1,6 @@
 package io.github.wssaidong.nacossync.api;
 
+import io.github.wssaidong.nacossync.secrets.SecretLookup;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -7,6 +8,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -29,8 +31,19 @@ public class ApiKeyFilter extends OncePerRequestFilter {
 
     private final String configuredKey;
 
-    ApiKeyFilter(@Value("${nks.api-key:}") String configuredKey) {
-        this.configuredKey = configuredKey == null ? "" : configuredKey.trim();
+    ApiKeyFilter(String configuredKey) {
+        this(configuredKey, "");
+    }
+
+    @Autowired
+    ApiKeyFilter(@Value("${nks.api-key:}") String configuredKey, @Value("${nks.secret-dir:}") String secretDir) {
+        String key = configuredKey == null ? "" : configuredKey.trim();
+        if (key.isEmpty() && secretDir != null && !secretDir.isBlank()) {
+            key = new SecretLookup(System::getenv, () -> secretDir)
+                    .lookup("NKS_API_KEY")
+                    .orElse("");
+        }
+        this.configuredKey = key.trim();
     }
 
     @Override

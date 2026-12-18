@@ -1,20 +1,31 @@
 package io.github.wssaidong.nacossync.api;
 
+import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
 /**
- * 控制器共用的小工具。骨架阶段所有业务接口统一返回 501 未实现。
+ * 控制器共用的小工具:统一外壳与列表格式。
  */
 final class ApiResponses {
 
-    private static final ResponseEntity<ApiResponse<Void>> NOT_IMPLEMENTED = ResponseEntity.status(
-                    HttpStatus.NOT_IMPLEMENTED)
-            .body(ApiResponse.error(HttpStatus.NOT_IMPLEMENTED.value(), "not implemented yet"));
-
     private ApiResponses() {}
 
-    static ResponseEntity<ApiResponse<Void>> notImplemented() {
-        return NOT_IMPLEMENTED;
+    static <T> ResponseEntity<ApiResponse<T>> ok(T data) {
+        return ResponseEntity.ok(ApiResponse.ok(data));
     }
+
+    static <T> ResponseEntity<ApiResponse<T>> created(T data) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(data));
+    }
+
+    static <T> ResponseEntity<ApiResponse<ListData<T>>> list(List<T> items) {
+        return ResponseEntity.ok(ApiResponse.ok(new ListData<>(items, items.size())));
+    }
+
+    static ResponseEntity<ApiResponse<Void>> empty() {
+        return ResponseEntity.ok(ApiResponse.ok(null));
+    }
+
+    record ListData<T>(List<T> items, long total) {}
 }

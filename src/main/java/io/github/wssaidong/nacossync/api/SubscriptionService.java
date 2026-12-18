@@ -1,0 +1,287 @@
+package io.github.wssaidong.nacossync.api;
+
+import io.github.wssaidong.nacossync.api.ApiModels.SubscriptionRequest;
+import io.github.wssaidong.nacossync.api.ApiModels.SubscriptionView;
+import io.github.wssaidong.nacossync.api.ApiModels.SyncRequest;
+import io.github.wssaidong.nacossync.api.ApiModels.TriggeredView;
+import io.github.wssaidong.nacossync.domain.KongCluster;
+import io.github.wssaidong.nacossync.domain.Registry;
+import io.github.wssaidong.nacossync.domain.ServiceRef;
+import io.github.wssaidong.nacossync.domain.Subscription;
+import io.github.wssaidong.nacossync.domain.UpstreamConfig;
+import io.github.wssaidong.nacossync.domain.UpstreamInfo;
+import io.github.wssaidong.nacossync.kong.KongAdminClient;
+import io.github.wssaidong.nacossync.kong.KongException;
+import io.github.wssaidong.nacossync.manager.SubscriptionManager;
+import io.github.wssaidong.nacossync.naming.NameValidationException;
+import io.github.wssaidong.nacossync.naming.ServiceUpstreams;
+import io.github.wssaidong.nacossync.secrets.SecretLookup;
+import io.github.wssaidong.nacossync.store.KongClusterRepository;
+import io.github.wssaidong.nacossync.store.RegistryRepository;
+import io.github.wssaidong.nacossync.store.SubscriptionRepository;
+import io.github.wssaidong.nacossync.sync.SubscriptionStatus;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import org.springframework.stereotype.Service;
+
+/**
+ * 订阅管理(设计第 7、8、10、11 节):解析 upstream 名、校验归属与冲突、读写 SQLite 并通知管理器。
+ */
+@Service
+public class SubscriptionService {
+
+    private final SubscriptionRepository subscriptions;
+    private final RegistryRepository registries;
+    private final KongClusterRepository kongClusters;
+    private final SubscriptionManager manager;
+    private final SecretLookup secrets;
+    private final AuditLogger audit;
+
+    public SubscriptionService(
+            SubscriptionRepository subscriptions,
+            RegistryRepository registries,
+            KongClusterRepository kongClusters,
+            SubscriptionManager manager,
+            SecretLookup secrets,
+            AuditLogger audit) {
+        this.subscriptions = subscriptions;
+        this.registries = registries;
+        this.kongClusters = kongClusters;
+        this.manager = manager;
+        this.secrets = secrets;
+        this.audit = audit;
+    }
+
+    public List<SubscriptionView> list(String kongCluster, String registry) {
+        List<SubscriptionView> views = new ArrayList<>();
+        for (Subscription subscription : subscriptions.findAll(kongCluster, registry)) {
+            views.add(SubscriptionView.from(subscription, subscriptions.findResolved(subscription.name())));
+        }
+        return views;
+    }
+
+    public SubscriptionView get(String name) {
+        Subscription subscription = find(name);
+        return SubscriptionView.from(subscription, subscriptions.findResolved(name));
+    }
+
+    public SubscriptionView create(SubscriptionRequest request) {
+        String name = Validators.resourceName(request.name(), "name");
+        if (subscriptions.exists(name)) {
+            throw ApiException.conflict("subscription [" + name + "] already exists");
+        }
+        Subscription subscription = build(name, request, null);
+        Registry registry = findRegistry(subscription.registry());
+        KongCluster cluster = findCluster(subscription.kongCluster());
+        Map<String, String> resolved = resolve(subscription, registry);
+        checkCollision(subscription, resolved);
+        checkOwnership(subscription, resolved, Map.of(), cluster);
+        subscriptions.insert(subscription, resolved);
+        manager.reload(name);
+        audit.log("create_subscription", name, "ok");
+        return SubscriptionView.from(subscription, resolved);
+    }
+
+    public SubscriptionView update(String name, SubscriptionRequest request) {
+        Subscription existing = find(name);
+        Validators.resourceName(request.name() == null ? name : request.name(), "name");
+        if (request.name() != null && !name.equals(request.name())) {
+            throw ApiException.badRequest("subscription name cannot be changed");
+        }
+        Subscription updated = build(name, request, existing);
+        Registry registry = findRegistry(updated.registry());
+        KongCluster cluster = findCluster(updated.kongCluster());
+        Map<String, String> resolved = resolve(updated, registry);
+        Map<String, String> oldResolved = subscriptions.findResolved(name);
+        checkCollision(updated, resolved);
+        checkOwnership(updated, resolved, oldResolved, cluster);
+        subscriptions.update(updated, resolved);
+        manager.reload(name);
+        audit.log("update_subscription", name, "ok");
+        return SubscriptionView.from(updated, resolved);
+    }
+
+    public void delete(String name) {
+        find(name);
+        subscriptions.delete(name);
+        manager.remove(name);
+        audit.log("delete_subscription", name, "ok");
+    }
+
+    public SubscriptionStatus status(String name) {
+        find(name);
+        return manager.status(name).orElseThrow(() -> ApiException.notFound("subscription [" + name + "] not found"));
+    }
+
+    public TriggeredView trigger(String name, SyncRequest request) {
+        Subscription subscription = find(name);
+        List<String> requested = request == null ? List.of() : request.services();
+        if (requested == null) {
+            requested = List.of();
+        }
+        List<String> known =
+                subscription.services().stream().map(ServiceRef::service).toList();
+        for (String service : requested) {
+            if (!known.contains(service)) {
+                throw ApiException.badRequest("service [" + service + "] is not in subscription [" + name + "]");
+            }
+        }
+        List<String> triggered = manager.triggerSync(name, requested);
+        audit.log("trigger_sync", name, "ok");
+        return new TriggeredView(triggered);
+    }
+
+    private Subscription find(String name) {
+        return subscriptions
+                .findByName(name)
+                .orElseThrow(() -> ApiException.notFound("subscription [" + name + "] not found"));
+    }
+
+    private Registry findRegistry(String name) {
+        return registries
+                .findByName(name)
+                .orElseThrow(() -> ApiException.notFound("registry [" + name + "] not found"));
+    }
+
+    private KongCluster findCluster(String name) {
+        return kongClusters
+                .findByName(name)
+                .orElseThrow(() -> ApiException.notFound("Kong cluster [" + name + "] not found"));
+    }
+
+    private static Subscription build(String name, SubscriptionRequest request, Subscription existing) {
+        Identity identity = resolveIdentity(request, existing);
+        List<ServiceRef> services = resolveServices(request, existing);
+        boolean adoptExisting = request.adoptExisting() != null
+                ? request.adoptExisting()
+                : (existing != null && existing.adoptExisting());
+        UpstreamConfig upstreamConfig = request.upstreamConfig() != null
+                ? request.upstreamConfig().toDomain()
+                : (existing == null ? UpstreamConfig.EMPTY : existing.upstreamConfig());
+        int emptyGraceSec = request.emptyGraceSec() != null
+                ? request.emptyGraceSec()
+                : (existing == null ? 300 : existing.emptyGraceSec());
+        if (emptyGraceSec < 0 && emptyGraceSec != -1) {
+            throw ApiException.badRequest("empty_grace_sec must be -1 or >= 0");
+        }
+        boolean enabled = request.enabled() != null ? request.enabled() : (existing == null || existing.enabled());
+        return new Subscription(
+                name,
+                identity.kongCluster(),
+                identity.registry(),
+                identity.namespace(),
+                identity.group(),
+                services,
+                adoptExisting,
+                upstreamConfig == null ? UpstreamConfig.EMPTY : upstreamConfig,
+                emptyGraceSec,
+                enabled);
+    }
+
+    private static Identity resolveIdentity(SubscriptionRequest request, Subscription existing) {
+        String kongCluster = request.kongCluster() != null
+                ? request.kongCluster()
+                : (existing == null ? null : existing.kongCluster());
+        String registry =
+                request.registry() != null ? request.registry() : (existing == null ? null : existing.registry());
+        if (kongCluster == null || kongCluster.isBlank() || registry == null || registry.isBlank()) {
+            throw ApiException.badRequest("kong_cluster and registry are required");
+        }
+        if (existing != null
+                && (!existing.kongCluster().equals(kongCluster)
+                        || !existing.registry().equals(registry))) {
+            throw ApiException.badRequest("kong_cluster and registry cannot be changed after creation");
+        }
+        String namespace = request.namespace() != null
+                ? request.namespace()
+                : (existing == null ? "public" : existing.namespace());
+        if (namespace.isBlank()) {
+            throw ApiException.badRequest("namespace must not be blank");
+        }
+        if (existing != null && !existing.namespace().equals(namespace)) {
+            throw ApiException.badRequest("namespace cannot be changed after creation");
+        }
+        String group =
+                request.group() != null ? request.group() : (existing == null ? "DEFAULT_GROUP" : existing.group());
+        if (group.isBlank()) {
+            throw ApiException.badRequest("group must not be blank");
+        }
+        return new Identity(kongCluster, registry, namespace, group);
+    }
+
+    private static List<ServiceRef> resolveServices(SubscriptionRequest request, Subscription existing) {
+        if (request.services() != null) {
+            return request.parseServices();
+        }
+        if (existing != null) {
+            return existing.services();
+        }
+        throw ApiException.badRequest("services is required");
+    }
+
+    private static Map<String, String> resolve(Subscription subscription, Registry registry) {
+        try {
+            return ServiceUpstreams.resolve(subscription, registry.name());
+        } catch (NameValidationException e) {
+            throw ApiException.badRequest(e.getMessage());
+        }
+    }
+
+    private void checkCollision(Subscription subscription, Map<String, String> resolved) {
+        for (String upstream : resolved.values()) {
+            if (subscriptions.upstreamInUse(subscription.kongCluster(), upstream, subscription.name())) {
+                throw ApiException.conflict("upstream [" + upstream + "] is already managed by another subscription");
+            }
+        }
+    }
+
+    private void checkOwnership(
+            Subscription subscription,
+            Map<String, String> resolved,
+            Map<String, String> oldResolved,
+            KongCluster cluster) {
+        Map<String, ServiceRef> refs = new LinkedHashMap<>();
+        for (ServiceRef ref : subscription.services()) {
+            refs.put(ref.service(), ref);
+        }
+        KongAdminClient client = new KongAdminClient(cluster, secrets);
+        for (Map.Entry<String, String> entry : resolved.entrySet()) {
+            String service = entry.getKey();
+            String upstream = entry.getValue();
+            if (upstream.equals(oldResolved.get(service))) {
+                continue;
+            }
+            verifyOneUpstream(client, subscription, refs.get(service), upstream);
+        }
+    }
+
+    private void verifyOneUpstream(KongAdminClient client, Subscription subscription, ServiceRef ref, String upstream) {
+        Optional<UpstreamInfo> info;
+        try {
+            info = client.findUpstream(upstream);
+        } catch (KongException e) {
+            throw ApiException.unprocessable("cannot verify upstream [" + upstream + "]: " + e.getMessage());
+        }
+        if (info.isEmpty()) {
+            return;
+        }
+        boolean ours = info.get().tags().contains("nacos-sync");
+        boolean explicit = ref.upstream() != null;
+        if (!ours && !(explicit && subscription.adoptExisting())) {
+            throw ApiException.conflict("upstream [" + upstream + "] already exists and is not managed by nacos-sync; "
+                    + "use an explicit upstream name with adopt_existing=true to take it over");
+        }
+        if (!info.get().tags().contains("nacos-sync:" + subscription.name())) {
+            try {
+                client.addUpstreamTags(upstream, List.of("nacos-sync", "nacos-sync:" + subscription.name()));
+            } catch (KongException e) {
+                throw ApiException.unprocessable("cannot tag upstream [" + upstream + "]: " + e.getMessage());
+            }
+        }
+    }
+
+    private record Identity(String kongCluster, String registry, String namespace, String group) {}
+}

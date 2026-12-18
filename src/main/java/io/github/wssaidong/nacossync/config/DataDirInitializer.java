@@ -3,7 +3,7 @@ package io.github.wssaidong.nacossync.config;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
@@ -16,7 +16,12 @@ public class DataDirInitializer implements ApplicationRunner {
 
     private final String dataDir;
 
-    DataDirInitializer(@Value("${nks.data-dir:./data}") String dataDir) {
+    @Autowired
+    DataDirInitializer(NksProperties properties) {
+        this.dataDir = properties.getDataDir();
+    }
+
+    DataDirInitializer(String dataDir) {
         this.dataDir = dataDir;
     }
 

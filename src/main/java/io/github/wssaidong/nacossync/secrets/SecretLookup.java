@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 
 /**
  * 凭据读取(设计第 6 节):先找同名环境变量,再找凭据目录(NKS_SECRET_DIR)下的同名文件。
@@ -15,6 +16,7 @@ public final class SecretLookup {
 
     private final Function<String, String> env;
     private final Supplier<String> secretDir;
+    private static final Pattern SAFE_NAME = Pattern.compile("[A-Za-z0-9._-]+");
 
     public SecretLookup() {
         this(System::getenv, () -> System.getenv("NKS_SECRET_DIR"));
@@ -30,6 +32,9 @@ public final class SecretLookup {
             return Optional.of("");
         }
         String name = secretEnv.trim();
+        if (!isSafeName(name)) {
+            return Optional.empty();
+        }
         String value = env.apply(name);
         if (value != null && !value.isBlank()) {
             return Optional.of(value.trim());
@@ -49,5 +54,9 @@ public final class SecretLookup {
             }
         }
         return Optional.empty();
+    }
+
+    private static boolean isSafeName(String name) {
+        return SAFE_NAME.matcher(name).matches() && !name.contains("..");
     }
 }

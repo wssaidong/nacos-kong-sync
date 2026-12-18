@@ -1,5 +1,6 @@
 package io.github.wssaidong.nacossync.api;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -7,103 +8,462 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import io.github.wssaidong.nacossync.api.TestBackends.FakeKong;
+import io.github.wssaidong.nacossync.api.TestBackends.FakeNacos;
+import io.github.wssaidong.nacossync.domain.Instance;
+import io.github.wssaidong.nacossync.json.JsonCodec;
+import java.io.IOException;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.ResultActions;
 
 /**
- * 骨架验收:第 7 节的接口路径都在,统一 501;API Key 过滤器按第 12 节生效。
+ * 管理 API 验收:鉴权、CRUD、校验、版本探测、归属冲突、依赖删除限制与同步链路。
  */
-@SpringBootTest(
-        properties = {
-            "spring.datasource.url=jdbc:sqlite:target/test-data/nks-web-test.db",
-            "nks.data-dir=target/test-data",
-            "nks.api-key=test-key-123"
-        })
+@SpringBootTest
 @AutoConfigureMockMvc
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class AdminApiWebTest {
 
+    private static final String KEY = "test-key-123";
     private static final String KEY_HEADER = "X-API-Key";
+
+    @DynamicPropertySource
+    static void properties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", () -> "jdbc:sqlite:target/test-data/api-" + System.nanoTime() + ".db");
+        registry.add("nks.data-dir", () -> "target/test-data");
+        registry.add("nks.api-key", () -> KEY);
+    }
 
     @Autowired
     private MockMvc mockMvc;
 
-    @Test
-    void healthIsOpenToTheWorld() throws Exception {
-        mockMvc.perform(get("/actuator/health"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("UP"));
+    private FakeKong kong;
+    private FakeNacos nacos;
+
+    @BeforeEach
+    void startBackends() throws IOException {
+        kong = new FakeKong();
+        nacos = new FakeNacos();
+        kong.start();
+        nacos.start();
+    }
+
+    @AfterEach
+    void stopBackends() throws IOException {
+        kong.stop();
+        nacos.stop();
     }
 
     @Test
-    void prometheusRequiresApiKey() throws Exception {
+    void healthIsOpenAndEverythingElseRequiresApiKey() throws Exception {
+        mockMvc.perform(get("/actuator/health"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UP"));
         mockMvc.perform(get("/actuator/prometheus")).andExpect(status().isUnauthorized());
-        mockMvc.perform(get("/actuator/prometheus").header(KEY_HEADER, "test-key-123"))
+        mockMvc.perform(get("/actuator/prometheus").header(KEY_HEADER, KEY)).andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/kong-clusters"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.code").value(401));
+        mockMvc.perform(get("/api/v1/kong-clusters").header(KEY_HEADER, "wrong"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void kongClusterValidationAndProbeFailures() throws Exception {
+        postJson("/api/v1/kong-clusters", Map.of("name", "Bad_Name", "admin_url", kong.url()))
+                .andExpect(status().isBadRequest());
+        postJson("/api/v1/kong-clusters", Map.of("name", "kong-a", "admin_url", "ftp://x"))
+                .andExpect(status().isBadRequest());
+        postJson(
+                        "/api/v1/kong-clusters",
+                        Map.of("name", "kong-a", "admin_url", kong.url(), "auth_header", "Kong-Admin-Token"))
+                .andExpect(status().isBadRequest());
+
+        kong.setVersion("2.8.1");
+        postJson("/api/v1/kong-clusters", Map.of("name", "kong-old", "admin_url", kong.url()))
+                .andExpect(status().isUnprocessableEntity());
+        kong.setVersion("3.9.2");
+        kong.setFailRoot(true);
+        postJson("/api/v1/kong-clusters", Map.of("name", "kong-down", "admin_url", kong.url()))
+                .andExpect(status().isUnprocessableEntity());
+        kong.setFailRoot(false);
+    }
+
+    @Test
+    void kongClusterCrudAndStatus() throws Exception {
+        MvcResult created = postJson("/api/v1/kong-clusters", Map.of("name", "kong-a", "admin_url", kong.url()))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.version").value("3.9.2"))
+                .andExpect(jsonPath("$.data.timeout_sec").value(10))
+                .andReturn();
+        assertThat(created.getResponse().getContentAsString()).doesNotContain("secret-value");
+
+        postJson("/api/v1/kong-clusters", Map.of("name", "kong-a", "admin_url", kong.url()))
+                .andExpect(status().isConflict());
+        mockMvc.perform(get("/api/v1/kong-clusters").header(KEY_HEADER, KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.items[0].name").value("kong-a"));
+        mockMvc.perform(get("/api/v1/kong-clusters/kong-a").header(KEY_HEADER, KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.admin_url").value(kong.url()));
+        mockMvc.perform(get("/api/v1/kong-clusters/missing").header(KEY_HEADER, KEY))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(put("/api/v1/kong-clusters/kong-a")
+                        .header(KEY_HEADER, KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(JsonCodec.write(Map.of("timeout_sec", 5, "readonly", true))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.timeout_sec").value(5))
+                .andExpect(jsonPath("$.data.readonly").value(true));
+        mockMvc.perform(get("/api/v1/kong-clusters/kong-a/status").header(KEY_HEADER, KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.connected").value(true))
+                .andExpect(jsonPath("$.data.version").value("3.9.2"))
+                .andExpect(jsonPath("$.data.tls_insecure_skip_verify").value(false));
+
+        mockMvc.perform(delete("/api/v1/kong-clusters/kong-a").header(KEY_HEADER, KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true));
+        mockMvc.perform(delete("/api/v1/kong-clusters/kong-a").header(KEY_HEADER, KEY))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void registryValidationAndCredentialFailures() throws Exception {
+        postJson("/api/v1/registries", Map.of("name", "Bad", "addresses", List.of(nacos.address())))
+                .andExpect(status().isBadRequest());
+        postJson("/api/v1/registries", Map.of("name", "reg-a", "addresses", List.of("not-an-address")))
+                .andExpect(status().isBadRequest());
+        postJson("/api/v1/registries", Map.of("name", "reg-a", "addresses", List.of(nacos.address()), "version", "9.x"))
+                .andExpect(status().isBadRequest());
+        postJson(
+                        "/api/v1/registries",
+                        Map.of("name", "reg-a", "addresses", List.of(nacos.address()), "transport", "bogus"))
+                .andExpect(status().isBadRequest());
+        postJson(
+                        "/api/v1/registries",
+                        Map.of("name", "reg-a", "addresses", List.of(nacos.address()), "poll_interval_sec", 0))
+                .andExpect(status().isBadRequest());
+        postJson(
+                        "/api/v1/registries",
+                        Map.of("name", "reg-a", "addresses", List.of(nacos.address()), "timeout_sec", 999))
+                .andExpect(status().isBadRequest());
+        postJson(
+                        "/api/v1/registries",
+                        Map.of(
+                                "name",
+                                "reg-a",
+                                "addresses",
+                                List.of(nacos.address()),
+                                "transport",
+                                "push",
+                                "version",
+                                "1.x"))
+                .andExpect(status().isBadRequest());
+        postJson("/api/v1/registries", Map.of("name", "reg-a", "addresses", List.of(nacos.address()), "username", "u"))
+                .andExpect(status().isBadRequest());
+        postJson(
+                        "/api/v1/registries",
+                        Map.of(
+                                "name",
+                                "reg-missing",
+                                "addresses",
+                                List.of(nacos.address()),
+                                "username",
+                                "u",
+                                "secret_env",
+                                "NO_SUCH_SECRET",
+                                "version",
+                                "2.x"))
+                .andExpect(status().isUnprocessableEntity());
+    }
+
+    @Test
+    void registryCreateProbeUpdateAndDelete() throws Exception {
+        MvcResult created = postJson(
+                        "/api/v1/registries",
+                        Map.of("name", "nacos-a", "addresses", List.of(nacos.address()), "transport", "poll"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.version").value("2.x"))
+                .andExpect(jsonPath("$.data.effective_transport").value("poll"))
+                .andReturn();
+        assertThat(created.getResponse().getContentAsString()).doesNotContain("password");
+
+        postJson("/api/v1/registries", Map.of("name", "nacos-a", "addresses", List.of(nacos.address())))
+                .andExpect(status().isConflict());
+        mockMvc.perform(get("/api/v1/registries").header(KEY_HEADER, KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1));
+        mockMvc.perform(get("/api/v1/registries/nacos-a").header(KEY_HEADER, KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.transport").value("poll"));
+        mockMvc.perform(get("/api/v1/registries/nacos-a/status").header(KEY_HEADER, KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.connected").value(true))
+                .andExpect(jsonPath("$.data.version").value("2.x"));
+        mockMvc.perform(put("/api/v1/registries/nacos-a")
+                        .header(KEY_HEADER, KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(JsonCodec.write(Map.of("poll_interval_sec", 20))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.poll_interval_sec").value(20));
+        mockMvc.perform(delete("/api/v1/registries/nacos-a").header(KEY_HEADER, KEY))
+                .andExpect(status().isOk());
+        mockMvc.perform(delete("/api/v1/registries/nacos-a").header(KEY_HEADER, KEY))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void subscriptionConflicts() throws Exception {
+        createKong("kong-a");
+        createRegistry("nacos-a");
+        nacos.setInstances(new Instance("10.0.0.1", 8001, 2.0, true, true));
+        postJson("/api/v1/subscriptions", subscription("sub-a", List.of("demo-svc", "user-svc")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.services[0].upstream").value("nacos.nacos-a.public.demo-svc"))
+                .andExpect(jsonPath("$.data.services[1].upstream").value("nacos.nacos-a.public.user-svc"));
+        postJson("/api/v1/subscriptions", subscription("sub-a", List.of("demo-svc")))
+                .andExpect(status().isConflict());
+        postJson(
+                        "/api/v1/subscriptions",
+                        Map.of(
+                                "name",
+                                "sub-b",
+                                "kong_cluster",
+                                "kong-a",
+                                "registry",
+                                "nacos-a",
+                                "services",
+                                Map.of("other-svc", "nacos.nacos-a.public.demo-svc")))
+                .andExpect(status().isConflict());
+        mockMvc.perform(get("/api/v1/subscriptions?kong=kong-a&registry=nacos-a")
+                        .header(KEY_HEADER, KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1));
+    }
+
+    @Test
+    void subscriptionOwnershipAdoption() throws Exception {
+        createKong("kong-a");
+        createRegistry("nacos-a");
+        nacos.setInstances(new Instance("10.0.0.1", 8001, 2.0, true, true));
+        kong.addUpstream("existing.upstream", List.of("manual"));
+        postJson(
+                        "/api/v1/subscriptions",
+                        Map.of(
+                                "name",
+                                "sub-c",
+                                "kong_cluster",
+                                "kong-a",
+                                "registry",
+                                "nacos-a",
+                                "services",
+                                Map.of("svc-c", "existing.upstream")))
+                .andExpect(status().isConflict());
+        postJson(
+                        "/api/v1/subscriptions",
+                        Map.of(
+                                "name",
+                                "sub-c",
+                                "kong_cluster",
+                                "kong-a",
+                                "registry",
+                                "nacos-a",
+                                "adopt_existing",
+                                true,
+                                "services",
+                                Map.of("svc-c", "existing.upstream")))
+                .andExpect(status().isCreated());
+        assertThat(kong.tagsOf("existing.upstream")).contains("nacos-sync", "nacos-sync:sub-c");
+
+        kong.addUpstream("leftover.upstream", List.of("nacos-sync", "nacos-sync:old"));
+        postJson(
+                        "/api/v1/subscriptions",
+                        Map.of(
+                                "name",
+                                "sub-d",
+                                "kong_cluster",
+                                "kong-a",
+                                "registry",
+                                "nacos-a",
+                                "services",
+                                Map.of("svc-d", "leftover.upstream")))
+                .andExpect(status().isCreated());
+        assertThat(kong.tagsOf("leftover.upstream")).contains("nacos-sync:sub-d");
+    }
+
+    @Test
+    void subscriptionUpdateSyncAndStatus() throws Exception {
+        createKong("kong-a");
+        createRegistry("nacos-a");
+        nacos.setInstances(new Instance("10.0.0.1", 8001, 2.0, true, true));
+        postJson("/api/v1/subscriptions", subscription("sub-a", List.of("demo-svc", "user-svc")))
+                .andExpect(status().isCreated());
+        mockMvc.perform(put("/api/v1/subscriptions/sub-a")
+                        .header(KEY_HEADER, KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(JsonCodec.write(Map.of("namespace", "other"))))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(put("/api/v1/subscriptions/sub-a")
+                        .header(KEY_HEADER, KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(JsonCodec.write(Map.of("services", List.of("demo-svc")))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.services.length()").value(1));
+
+        postJson("/api/v1/subscriptions/sub-a/sync", Map.of("services", List.of("unknown")))
+                .andExpect(status().isBadRequest());
+        postJson("/api/v1/subscriptions/sub-a/sync", Map.of("services", List.of("demo-svc")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.triggered[0]").value("demo-svc"));
+        awaitSynced("sub-a");
+        mockMvc.perform(get("/api/v1/subscriptions/sub-a/status").header(KEY_HEADER, KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.services[0].service").value("demo-svc"))
+                .andExpect(jsonPath("$.data.services[0].desired[0].target").value("10.0.0.1:8001"))
+                .andExpect(jsonPath("$.data.services[0].actual[0].weight").value(200));
+        assertThat(kong.targetsOf("nacos.nacos-a.public.demo-svc")).hasSize(1);
+        assertThat(kong.targetsOf("nacos.nacos-a.public.demo-svc")
+                        .values()
+                        .iterator()
+                        .next()
+                        .weight())
+                .isEqualTo(200);
+    }
+
+    @Test
+    void subscriptionDisableAndDelete() throws Exception {
+        createKong("kong-a");
+        createRegistry("nacos-a");
+        postJson("/api/v1/subscriptions", subscription("sub-a", List.of("demo-svc")))
+                .andExpect(status().isCreated());
+        mockMvc.perform(put("/api/v1/subscriptions/sub-a")
+                        .header(KEY_HEADER, KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(JsonCodec.write(Map.of("enabled", false))))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/subscriptions/sub-a/status").header(KEY_HEADER, KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.state").value("disabled"));
+        mockMvc.perform(delete("/api/v1/subscriptions/sub-a").header(KEY_HEADER, KEY))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/subscriptions/sub-a").header(KEY_HEADER, KEY))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/v1/subscriptions/sub-a/sync").header(KEY_HEADER, KEY))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void dependencyConflictsPreventDeletingInUseObjects() throws Exception {
+        createKong("kong-a");
+        createRegistry("nacos-a");
+        postJson("/api/v1/subscriptions", subscription("sub-a", List.of("demo-svc")))
+                .andExpect(status().isCreated());
+        mockMvc.perform(delete("/api/v1/kong-clusters/kong-a").header(KEY_HEADER, KEY))
+                .andExpect(status().isConflict());
+        mockMvc.perform(delete("/api/v1/registries/nacos-a").header(KEY_HEADER, KEY))
+                .andExpect(status().isConflict());
+        mockMvc.perform(delete("/api/v1/subscriptions/sub-a").header(KEY_HEADER, KEY))
+                .andExpect(status().isOk());
+        mockMvc.perform(delete("/api/v1/kong-clusters/kong-a").header(KEY_HEADER, KEY))
+                .andExpect(status().isOk());
+        mockMvc.perform(delete("/api/v1/registries/nacos-a").header(KEY_HEADER, KEY))
                 .andExpect(status().isOk());
     }
 
     @Test
-    void apiWithoutKeyIsUnauthorizedWithEnvelope() throws Exception {
-        mockMvc.perform(get("/api/v1/kong-clusters"))
-                .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.success").value(false))
-                .andExpect(jsonPath("$.code").value(401))
-                .andExpect(jsonPath("$.data").doesNotExist());
+    void subscriptionRequiresExistingReferencesAndValidServices() throws Exception {
+        postJson(
+                        "/api/v1/subscriptions",
+                        Map.of(
+                                "name",
+                                "sub-a",
+                                "kong_cluster",
+                                "missing",
+                                "registry",
+                                "missing",
+                                "services",
+                                List.of("svc")))
+                .andExpect(status().isNotFound());
+        createKong("kong-a");
+        createRegistry("nacos-a");
+        postJson("/api/v1/subscriptions", Map.of("name", "sub-b", "kong_cluster", "kong-a", "registry", "nacos-a"))
+                .andExpect(status().isBadRequest());
+        postJson(
+                        "/api/v1/subscriptions",
+                        Map.of("name", "sub-b", "kong_cluster", "kong-a", "registry", "nacos-a", "services", List.of()))
+                .andExpect(status().isBadRequest());
+        postJson(
+                        "/api/v1/subscriptions",
+                        Map.of(
+                                "name",
+                                "sub-b",
+                                "kong_cluster",
+                                "kong-a",
+                                "registry",
+                                "nacos-a",
+                                "empty_grace_sec",
+                                -2,
+                                "services",
+                                List.of("svc")))
+                .andExpect(status().isBadRequest());
+        postJson(
+                        "/api/v1/subscriptions",
+                        Map.of(
+                                "name",
+                                "sub-b",
+                                "kong_cluster",
+                                "kong-a",
+                                "registry",
+                                "nacos-a",
+                                "services",
+                                Map.of("svc", "bad upstream name")))
+                .andExpect(status().isBadRequest());
     }
 
-    @Test
-    void apiWithWrongKeyIsUnauthorized() throws Exception {
-        mockMvc.perform(get("/api/v1/registries").header(KEY_HEADER, "nope")).andExpect(status().isUnauthorized());
+    private Map<String, Object> subscription(String name, List<String> services) {
+        return Map.of("name", name, "kong_cluster", "kong-a", "registry", "nacos-a", "services", services);
     }
 
-    @Test
-    void kongClusterEndpointsExistAndAreNotImplemented() throws Exception {
-        mockMvc.perform(get("/api/v1/kong-clusters").header(KEY_HEADER, "test-key-123"))
-                .andExpect(status().isNotImplemented())
-                .andExpect(jsonPath("$.code").value(501));
-        mockMvc.perform(post("/api/v1/kong-clusters").header(KEY_HEADER, "test-key-123"))
-                .andExpect(status().isNotImplemented());
-        mockMvc.perform(put("/api/v1/kong-clusters/kong-a").header(KEY_HEADER, "test-key-123"))
-                .andExpect(status().isNotImplemented());
-        mockMvc.perform(delete("/api/v1/kong-clusters/kong-a").header(KEY_HEADER, "test-key-123"))
-                .andExpect(status().isNotImplemented());
-        mockMvc.perform(get("/api/v1/kong-clusters/kong-a/status").header(KEY_HEADER, "test-key-123"))
-                .andExpect(status().isNotImplemented());
+    private void createKong(String name) throws Exception {
+        postJson("/api/v1/kong-clusters", Map.of("name", name, "admin_url", kong.url()))
+                .andExpect(status().isCreated());
     }
 
-    @Test
-    void registryEndpointsExistAndAreNotImplemented() throws Exception {
-        mockMvc.perform(get("/api/v1/registries").header(KEY_HEADER, "test-key-123"))
-                .andExpect(status().isNotImplemented());
-        mockMvc.perform(post("/api/v1/registries").header(KEY_HEADER, "test-key-123"))
-                .andExpect(status().isNotImplemented());
-        mockMvc.perform(get("/api/v1/registries/nacos-a").header(KEY_HEADER, "test-key-123"))
-                .andExpect(status().isNotImplemented());
-        mockMvc.perform(put("/api/v1/registries/nacos-a").header(KEY_HEADER, "test-key-123"))
-                .andExpect(status().isNotImplemented());
-        mockMvc.perform(delete("/api/v1/registries/nacos-a").header(KEY_HEADER, "test-key-123"))
-                .andExpect(status().isNotImplemented());
-        mockMvc.perform(get("/api/v1/registries/nacos-a/status").header(KEY_HEADER, "test-key-123"))
-                .andExpect(status().isNotImplemented());
+    private void createRegistry(String name) throws Exception {
+        postJson("/api/v1/registries", Map.of("name", name, "addresses", List.of(nacos.address()), "transport", "poll"))
+                .andExpect(status().isCreated());
     }
 
-    @Test
-    void subscriptionEndpointsExistAndAreNotImplemented() throws Exception {
-        mockMvc.perform(get("/api/v1/subscriptions").header(KEY_HEADER, "test-key-123"))
-                .andExpect(status().isNotImplemented());
-        mockMvc.perform(post("/api/v1/subscriptions").header(KEY_HEADER, "test-key-123"))
-                .andExpect(status().isNotImplemented());
-        mockMvc.perform(get("/api/v1/subscriptions/demo").header(KEY_HEADER, "test-key-123"))
-                .andExpect(status().isNotImplemented());
-        mockMvc.perform(put("/api/v1/subscriptions/demo").header(KEY_HEADER, "test-key-123"))
-                .andExpect(status().isNotImplemented());
-        mockMvc.perform(delete("/api/v1/subscriptions/demo").header(KEY_HEADER, "test-key-123"))
-                .andExpect(status().isNotImplemented());
-        mockMvc.perform(post("/api/v1/subscriptions/demo/sync").header(KEY_HEADER, "test-key-123"))
-                .andExpect(status().isNotImplemented());
-        mockMvc.perform(get("/api/v1/subscriptions/demo/status").header(KEY_HEADER, "test-key-123"))
-                .andExpect(status().isNotImplemented());
+    private void awaitSynced(String name) throws Exception {
+        TestBackends.await(() -> mockMvc.perform(
+                        get("/api/v1/subscriptions/" + name + "/status").header(KEY_HEADER, KEY))
+                .andReturn()
+                .getResponse()
+                .getContentAsString()
+                .contains("\"state\":\"synced\""));
+    }
+
+    private ResultActions postJson(String path, Object body) throws Exception {
+        return mockMvc.perform(post(path)
+                .header(KEY_HEADER, KEY)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(JsonCodec.write(body)));
     }
 }

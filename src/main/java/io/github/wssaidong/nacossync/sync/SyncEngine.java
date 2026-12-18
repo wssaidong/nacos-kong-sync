@@ -1,0 +1,644 @@
+package io.github.wssaidong.nacossync.sync;
+
+import io.github.wssaidong.nacossync.domain.Instance;
+import io.github.wssaidong.nacossync.domain.KongCluster;
+import io.github.wssaidong.nacossync.domain.Registry;
+import io.github.wssaidong.nacossync.domain.Subscription;
+import io.github.wssaidong.nacossync.domain.Target;
+import io.github.wssaidong.nacossync.kong.KongAuthException;
+import io.github.wssaidong.nacossync.kong.KongConflictException;
+import io.github.wssaidong.nacossync.kong.KongCredentialsMissingException;
+import io.github.wssaidong.nacossync.kong.KongNotFoundException;
+import io.github.wssaidong.nacossync.metrics.SyncMetrics;
+import io.github.wssaidong.nacossync.registry.NacosCredentialsMissingException;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.LongSupplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * 一条订阅一个同步器(设计第 8 节)。按服务串行对账:拉期望、拉实际、先加后减,
+ * 空结果先 5 秒复查再按 empty_grace_sec 摘除,失败按 1s/2s/4s.../30s 退避。
+ */
+public class SyncEngine implements AutoCloseable {
+
+    public static final long DEBOUNCE_MS = 500;
+    public static final long PERIODIC_RECONCILE_MS = 30_000;
+    static final long EMPTY_RECHECK_NANOS = TimeUnit.SECONDS.toNanos(5);
+    private static final Logger LOGGER = LoggerFactory.getLogger(SyncEngine.class);
+
+    private final Subscription subscription;
+    private final Registry registry;
+    private final KongCluster cluster;
+    private final Map<String, String> upstreams;
+    private final InstanceSource source;
+    private final KongGateway gateway;
+    private final SyncMetrics metrics;
+    private final LongSupplier nanoClock;
+    private final ScheduledExecutorService scheduler;
+    private final ExecutorService workers;
+    private final Map<String, ServiceRuntime> runtimes = new LinkedHashMap<>();
+    private final Map<String, ScheduledFuture<?>> pending = new ConcurrentHashMap<>();
+    private final AtomicBoolean started = new AtomicBoolean();
+    private final AtomicBoolean closed = new AtomicBoolean();
+
+    public SyncEngine(
+            Subscription subscription,
+            Registry registry,
+            KongCluster cluster,
+            Map<String, String> upstreams,
+            InstanceSource source,
+            KongGateway gateway,
+            SyncMetrics metrics,
+            LongSupplier nanoClock) {
+        this.subscription = subscription;
+        this.registry = registry;
+        this.cluster = cluster;
+        this.upstreams = Map.copyOf(upstreams);
+        this.source = source;
+        this.gateway = gateway;
+        this.metrics = metrics;
+        this.nanoClock = nanoClock;
+        this.scheduler = Executors.newSingleThreadScheduledExecutor(
+                runnable -> daemonThread(runnable, "nks-sched-" + subscription.name()));
+        this.workers = Executors.newVirtualThreadPerTaskExecutor();
+        for (String service : upstreams.keySet()) {
+            runtimes.put(service, new ServiceRuntime(service, upstreams.get(service)));
+        }
+        refreshOverallGauge();
+    }
+
+    public void start(long initialDelayMs) {
+        if (!started.compareAndSet(false, true) || closed.get()) {
+            return;
+        }
+        for (String service : runtimes.keySet()) {
+            trigger(service, initialDelayMs + DEBOUNCE_MS);
+        }
+        if ("poll".equals(registry.effectiveTransport())) {
+            long periodMs = Math.max(1, registry.pollIntervalSec()) * 1000L;
+            scheduler.scheduleAtFixedRate(() -> triggerAll(0), periodMs, periodMs, TimeUnit.MILLISECONDS);
+        } else {
+            for (String service : runtimes.keySet()) {
+                source.watch(service, changed -> trigger(changed, DEBOUNCE_MS));
+            }
+            scheduler.scheduleAtFixedRate(
+                    () -> triggerAll(DEBOUNCE_MS), PERIODIC_RECONCILE_MS, PERIODIC_RECONCILE_MS, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    public Subscription subscription() {
+        return subscription;
+    }
+
+    public Registry registry() {
+        return registry;
+    }
+
+    public KongCluster cluster() {
+        return cluster;
+    }
+
+    public void trigger(String service, long delayMs) {
+        if (closed.get() || !runtimes.containsKey(service)) {
+            return;
+        }
+        pending.compute(service, (key, existing) -> {
+            if (existing != null && !existing.isDone() && delayMs > 0) {
+                return existing;
+            }
+            if (existing != null && !existing.isDone()) {
+                existing.cancel(false);
+            }
+            return scheduleReconcile(service, delayMs);
+        });
+    }
+
+    public void triggerAll(long delayMs) {
+        for (String service : runtimes.keySet()) {
+            trigger(service, delayMs);
+        }
+    }
+
+    /** 同步执行一轮,手动触发与测试使用。 */
+    public void reconcileNow(String service) {
+        if (runtimes.containsKey(service)) {
+            reconcileOnce(service);
+        }
+    }
+
+    public SubscriptionStatus status() {
+        List<ServiceStatus> services = new ArrayList<>();
+        for (ServiceRuntime runtime : runtimes.values()) {
+            services.add(runtime.snapshot());
+        }
+        return new SubscriptionStatus(subscription.name(), overallState(services), services);
+    }
+
+    private ScheduledFuture<?> scheduleReconcile(String service, long delayMs) {
+        return scheduler.schedule(() -> submitReconcile(service), Math.max(0, delayMs), TimeUnit.MILLISECONDS);
+    }
+
+    private void submitReconcile(String service) {
+        if (closed.get()) {
+            return;
+        }
+        try {
+            workers.submit(() -> reconcileOnce(service));
+        } catch (RejectedExecutionException e) {
+            LOGGER.debug("engine [{}] is closing, dropping reconcile of [{}]", subscription.name(), service);
+        }
+    }
+
+    @SuppressWarnings("IllegalCatch")
+    private void reconcileOnce(String service) {
+        ServiceRuntime runtime = runtimes.get(service);
+        if (runtime == null) {
+            return;
+        }
+        runtime.lock.lock();
+        try {
+            if (closed.get()) {
+                return;
+            }
+            long startedNanos = System.nanoTime();
+            long now = nanoClock.getAsLong();
+            try {
+                reconcileLocked(runtime, now);
+                metrics.recordReconcile(
+                        subscription.name(), registry.name(), "success", System.nanoTime() - startedNanos);
+            } catch (RuntimeException e) {
+                // 单个服务的任何失败都只落到该服务的 error/unconfigured 状态
+                handleFailure(runtime, now, e);
+                metrics.recordReconcile(
+                        subscription.name(), registry.name(), "error", System.nanoTime() - startedNanos);
+            }
+        } finally {
+            runtime.lock.unlock();
+        }
+    }
+
+    private void reconcileLocked(ServiceRuntime runtime, long now) {
+        List<Instance> raw = source.listInstances(runtime.service);
+        Desired desired = computeDesired(raw);
+        runtime.desired = desired.targets();
+        if (desired.weights().isEmpty()) {
+            handleEmpty(runtime, desired.reason(), now);
+            return;
+        }
+        runtime.emptyFirstSeen = -1;
+        runtime.emptyConfirmed = -1;
+        runtime.drained = false;
+        if (cluster.readonly()) {
+            Map<String, Target> actual = gateway.listTargets(runtime.upstream);
+            int pendingWrites = countPlannedChanges(desired.weights(), actual);
+            runtime.pendingWrites = pendingWrites;
+            markSynced(runtime, desired, actual, pendingWrites == 0 ? ServiceState.SYNCED : ServiceState.PENDING);
+            runtime.reason = pendingWrites == 0 ? null : "readonly";
+            publishMetrics(runtime);
+            return;
+        }
+        Map<String, Target> actual = loadActual(runtime, desired);
+        boolean wrote = applyDiff(runtime, desired, actual);
+        runtime.pendingWrites = 0;
+        markSynced(runtime, desired, actual, ServiceState.SYNCED);
+        if (wrote) {
+            runtime.consecutiveWrites++;
+            if (runtime.consecutiveWrites >= 5) {
+                LOGGER.warn(
+                        "drift detected: [{}] wrote Kong for [{}] {} rounds in a row",
+                        subscription.name(),
+                        runtime.upstream,
+                        runtime.consecutiveWrites);
+            }
+        } else {
+            runtime.consecutiveWrites = 0;
+        }
+        publishMetrics(runtime);
+    }
+
+    private Map<String, Target> loadActual(ServiceRuntime runtime, Desired desired) {
+        if (!desired.weights().isEmpty()) {
+            gateway.ensureUpstream(runtime.upstream, subscription.upstreamConfig(), subscription.name());
+        }
+        return gateway.listTargets(runtime.upstream);
+    }
+
+    private void markSynced(ServiceRuntime runtime, Desired desired, Map<String, Target> actual, ServiceState state) {
+        runtime.state = state;
+        if (state == ServiceState.SYNCED) {
+            runtime.reason = null;
+        }
+        runtime.error = null;
+        runtime.actual = toActual(actual);
+        runtime.lastReconcileAt = Instant.now();
+        runtime.lastSuccessAt = runtime.lastReconcileAt;
+        runtime.backoffAttempt = 0;
+        metrics.recordLastSuccess(subscription.name(), registry.name(), runtime.lastSuccessAt.getEpochSecond());
+    }
+
+    private void handleEmpty(ServiceRuntime runtime, String reason, long now) {
+        runtime.desired = List.of();
+        Map<String, Target> actual = gateway.listTargets(runtime.upstream);
+        runtime.actual = toActual(actual);
+        runtime.lastReconcileAt = Instant.now();
+        runtime.error = null;
+        runtime.backoffAttempt = 0;
+        if (actual.isEmpty()) {
+            runtime.reason = reason;
+            runtime.state = runtime.drained ? ServiceState.DRAINED : ServiceState.EMPTY;
+            touchSuccess(runtime);
+            return;
+        }
+        if (subscription.emptyGraceSec() == -1) {
+            LOGGER.warn(
+                    "service [{}] has no desired targets but empty_grace_sec=-1, keeping {} targets",
+                    runtime.service,
+                    actual.size());
+            runtime.reason = reason;
+            runtime.state = ServiceState.EMPTY;
+            touchSuccess(runtime);
+            return;
+        }
+        handleEmptyGrace(runtime, reason, now, actual);
+    }
+
+    private void handleEmptyGrace(ServiceRuntime runtime, String reason, long now, Map<String, Target> actual) {
+        runtime.reason = reason;
+        if (runtime.emptyFirstSeen < 0) {
+            runtime.emptyFirstSeen = now;
+            runtime.state = ServiceState.EMPTY;
+            scheduleRetry(runtime.service, 5_000);
+            touchSuccess(runtime);
+            return;
+        }
+        long sinceFirst = now - runtime.emptyFirstSeen;
+        if (sinceFirst < EMPTY_RECHECK_NANOS) {
+            runtime.state = ServiceState.EMPTY;
+            scheduleRetry(runtime.service, nanosToMillis(EMPTY_RECHECK_NANOS - sinceFirst));
+            touchSuccess(runtime);
+            return;
+        }
+        if (runtime.emptyConfirmed < 0) {
+            runtime.emptyConfirmed = now;
+        }
+        long graceNanos =
+                subscription.emptyGraceSec() <= 0 ? 0 : TimeUnit.SECONDS.toNanos(subscription.emptyGraceSec());
+        if (graceNanos == 0 || now - runtime.emptyConfirmed >= graceNanos) {
+            drain(runtime, actual);
+            return;
+        }
+        runtime.state = ServiceState.EMPTY;
+        scheduleRetry(runtime.service, nanosToMillis(graceNanos - (now - runtime.emptyConfirmed)));
+        touchSuccess(runtime);
+    }
+
+    private void drain(ServiceRuntime runtime, Map<String, Target> actual) {
+        for (Target target : actual.values()) {
+            try {
+                gateway.removeTarget(runtime.upstream, target.id());
+            } catch (KongNotFoundException ignored) {
+                // 别人已经删了,当作完成
+            }
+        }
+        runtime.actual = List.of();
+        runtime.drained = true;
+        runtime.state = ServiceState.DRAINED;
+        runtime.lastReconcileAt = Instant.now();
+        LOGGER.info(
+                "service [{}] drained {} targets after empty grace of {}s",
+                runtime.service,
+                actual.size(),
+                subscription.emptyGraceSec());
+        touchSuccess(runtime);
+    }
+
+    private boolean applyDiff(ServiceRuntime runtime, Desired desired, Map<String, Target> actual) {
+        boolean wrote = addAndPatch(runtime, desired, actual);
+        for (Map.Entry<String, Target> entry : new ArrayList<>(actual.entrySet())) {
+            if (!desired.weights().containsKey(entry.getKey())) {
+                wrote |= removeTarget(runtime, actual, entry.getValue());
+            }
+        }
+        return wrote;
+    }
+
+    private boolean addAndPatch(ServiceRuntime runtime, Desired desired, Map<String, Target> actual) {
+        boolean wrote = false;
+        for (Map.Entry<String, Integer> wanted : desired.weights().entrySet()) {
+            Target existing = actual.get(wanted.getKey());
+            if (existing == null) {
+                wrote |= addTarget(runtime, actual, wanted.getKey(), wanted.getValue());
+            } else if (existing.weight() != wanted.getValue()) {
+                wrote |= patchTarget(runtime, actual, existing, wanted.getValue());
+            }
+        }
+        return wrote;
+    }
+
+    private boolean addTarget(ServiceRuntime runtime, Map<String, Target> actual, String target, int weight) {
+        try {
+            gateway.addTarget(runtime.upstream, target, weight);
+            actual.put(target, new Target("", target, weight));
+            return true;
+        } catch (KongConflictException first) {
+            return resolveConflict(runtime, actual, target, weight);
+        }
+    }
+
+    private boolean resolveConflict(ServiceRuntime runtime, Map<String, Target> actual, String target, int weight) {
+        Map<String, Target> refreshed = gateway.listTargets(runtime.upstream);
+        actual.clear();
+        actual.putAll(refreshed);
+        Target now = actual.get(target);
+        if (now != null) {
+            return now.weight() == weight ? false : patchTarget(runtime, actual, now, weight);
+        }
+        try {
+            gateway.addTarget(runtime.upstream, target, weight);
+            actual.put(target, new Target("", target, weight));
+            return true;
+        } catch (KongConflictException second) {
+            LOGGER.warn("target [{}] on [{}] keeps conflicting, leaving to next round", target, runtime.upstream);
+            return false;
+        }
+    }
+
+    private boolean patchTarget(ServiceRuntime runtime, Map<String, Target> actual, Target existing, int weight) {
+        try {
+            gateway.setTargetWeight(runtime.upstream, existing.id(), weight);
+            actual.put(existing.target(), new Target(existing.id(), existing.target(), weight));
+            return true;
+        } catch (KongNotFoundException gone) {
+            return readdAfterGone(runtime, actual, existing.target(), weight);
+        }
+    }
+
+    private boolean readdAfterGone(ServiceRuntime runtime, Map<String, Target> actual, String target, int weight) {
+        Target refreshed = gateway.listTargets(runtime.upstream).get(target);
+        if (refreshed != null) {
+            gateway.setTargetWeight(runtime.upstream, refreshed.id(), weight);
+            actual.put(target, new Target(refreshed.id(), target, weight));
+            return true;
+        }
+        gateway.addTarget(runtime.upstream, target, weight);
+        actual.put(target, new Target("", target, weight));
+        return true;
+    }
+
+    private boolean removeTarget(ServiceRuntime runtime, Map<String, Target> actual, Target target) {
+        try {
+            gateway.removeTarget(runtime.upstream, target.id());
+        } catch (KongNotFoundException ignored) {
+            // 别人已经删了,当作完成
+        }
+        actual.remove(target.target());
+        return true;
+    }
+
+    private void handleFailure(ServiceRuntime runtime, long now, RuntimeException error) {
+        runtime.lastReconcileAt = Instant.now();
+        runtime.error = sanitize(error);
+        if (error instanceof NacosCredentialsMissingException || error instanceof KongCredentialsMissingException) {
+            runtime.state = ServiceState.UNCONFIGURED;
+            scheduleRetry(runtime.service, 30_000);
+        } else if (error instanceof KongAuthException) {
+            runtime.state = ServiceState.ERROR;
+            scheduleRetry(runtime.service, 60_000);
+        } else {
+            runtime.state = ServiceState.ERROR;
+            runtime.backoffAttempt++;
+            scheduleRetry(runtime.service, nextBackoff(runtime.backoffAttempt));
+        }
+        LOGGER.warn("reconcile [{}] service [{}] failed: {}", subscription.name(), runtime.service, runtime.error);
+        publishMetrics(runtime);
+    }
+
+    private void touchSuccess(ServiceRuntime runtime) {
+        runtime.lastSuccessAt = runtime.lastReconcileAt;
+        runtime.error = null;
+        runtime.backoffAttempt = 0;
+        metrics.recordLastSuccess(subscription.name(), registry.name(), runtime.lastSuccessAt.getEpochSecond());
+        publishMetrics(runtime);
+    }
+
+    private void publishMetrics(ServiceRuntime runtime) {
+        metrics.recordServiceState(subscription.name(), runtime.upstream, runtime.state.code());
+        metrics.recordTargets(subscription.name(), runtime.upstream, "desired", runtime.desired.size());
+        metrics.recordTargets(subscription.name(), runtime.upstream, "active", runtime.actual.size());
+        refreshOverallGauge();
+    }
+
+    private void refreshOverallGauge() {
+        String overall = overallState(statusOfAll());
+        metrics.recordSubscriptionSynced(subscription.name(), "synced".equals(overall));
+    }
+
+    private List<ServiceStatus> statusOfAll() {
+        List<ServiceStatus> services = new ArrayList<>();
+        for (ServiceRuntime runtime : runtimes.values()) {
+            services.add(runtime.snapshot());
+        }
+        return services;
+    }
+
+    private static String overallState(List<ServiceStatus> services) {
+        if (services.isEmpty()) {
+            return "pending";
+        }
+        String worst = "synced";
+        for (ServiceStatus status : services) {
+            if (severity(status.state()) > severity(worst)) {
+                worst = status.state();
+            }
+        }
+        return worst;
+    }
+
+    private static int severity(String state) {
+        return switch (state) {
+            case "error" -> 7;
+            case "unconfigured" -> 6;
+            case "disabled" -> 5;
+            case "drained" -> 4;
+            case "empty" -> 3;
+            case "pending" -> 2;
+            case "synced" -> 1;
+            default -> 0;
+        };
+    }
+
+    private static int countPlannedChanges(Map<String, Integer> desired, Map<String, Target> actual) {
+        int count = 0;
+        for (Map.Entry<String, Integer> wanted : desired.entrySet()) {
+            Target existing = actual.get(wanted.getKey());
+            if (existing == null || existing.weight() != wanted.getValue()) {
+                count++;
+            }
+        }
+        for (String present : actual.keySet()) {
+            if (!desired.containsKey(present)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private Desired computeDesired(List<Instance> raw) {
+        Map<String, Integer> weights = new LinkedHashMap<>();
+        boolean anyHealthy = false;
+        for (Instance instance : raw) {
+            if (!instance.healthy()) {
+                continue;
+            }
+            anyHealthy = true;
+            if (!instance.enabled()
+                    || instance.weight() <= 0
+                    || instance.port() <= 0
+                    || instance.ip() == null
+                    || instance.ip().isBlank()) {
+                continue;
+            }
+            String address = TargetAddresses.of(instance.ip(), instance.port());
+            int weight = kongWeight(instance.weight());
+            weights.merge(address, weight, Math::max);
+        }
+        if (!weights.isEmpty()) {
+            List<DesiredTarget> targets = new ArrayList<>();
+            weights.forEach((target, weight) -> targets.add(new DesiredTarget(target, weight)));
+            return new Desired(weights, targets, null);
+        }
+        String reason = raw.isEmpty() ? "no_instances" : (anyHealthy ? "all_disabled" : "all_unhealthy");
+        return new Desired(weights, List.of(), reason);
+    }
+
+    static int kongWeight(double nacosWeight) {
+        long scaled = Math.round(nacosWeight * 100.0);
+        if (scaled < 1) {
+            return 1;
+        }
+        if (scaled > 65535) {
+            return 65535;
+        }
+        return (int) scaled;
+    }
+
+    private List<ActualTarget> toActual(Map<String, Target> actual) {
+        List<ActualTarget> list = new ArrayList<>();
+        actual.forEach((address, target) -> list.add(new ActualTarget(target.id(), address, target.weight())));
+        return list;
+    }
+
+    private void scheduleRetry(String service, long delayMs) {
+        if (closed.get()) {
+            return;
+        }
+        pending.compute(service, (key, existing) -> {
+            if (existing != null && !existing.isDone()) {
+                existing.cancel(false);
+            }
+            return scheduleReconcile(service, delayMs);
+        });
+    }
+
+    private static long nextBackoff(int attempt) {
+        return Math.min(30_000L, 1_000L << Math.min(Math.max(attempt, 1) - 1, 5));
+    }
+
+    private static long nanosToMillis(long nanos) {
+        return Math.max(0, TimeUnit.NANOSECONDS.toMillis(nanos) + 1);
+    }
+
+    private static String sanitize(RuntimeException error) {
+        String message = error.getMessage();
+        if (message == null || message.isBlank()) {
+            return error.getClass().getSimpleName();
+        }
+        return message;
+    }
+
+    private static Thread daemonThread(Runnable runnable, String name) {
+        Thread thread = new Thread(runnable, name);
+        thread.setDaemon(true);
+        return thread;
+    }
+
+    @Override
+    @SuppressWarnings("IllegalCatch")
+    public void close() {
+        if (!closed.compareAndSet(false, true)) {
+            return;
+        }
+        pending.values().forEach(future -> future.cancel(false));
+        pending.clear();
+        scheduler.shutdownNow();
+        try {
+            source.close();
+        } catch (RuntimeException e) {
+            // 关闭源时的失败不能阻止调度器与线程池回收
+            LOGGER.warn("closing instance source [{}] failed: {}", subscription.name(), e.getMessage());
+        }
+        workers.shutdown();
+        try {
+            if (!workers.awaitTermination(10, TimeUnit.SECONDS)) {
+                workers.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            workers.shutdownNow();
+        }
+    }
+
+    private record Desired(Map<String, Integer> weights, List<DesiredTarget> targets, String reason) {}
+
+    private final class ServiceRuntime {
+        private final String service;
+        private final String upstream;
+        private final ReentrantLock lock = new ReentrantLock();
+        private ServiceState state = ServiceState.PENDING;
+        private String reason;
+        private List<DesiredTarget> desired = List.of();
+        private List<ActualTarget> actual = List.of();
+        private Instant lastReconcileAt;
+        private Instant lastSuccessAt;
+        private String error;
+        private int pendingWrites;
+        private int consecutiveWrites;
+        private int backoffAttempt;
+        private boolean drained;
+        private long emptyFirstSeen = -1;
+        private long emptyConfirmed = -1;
+
+        private ServiceRuntime(String service, String upstream) {
+            this.service = service;
+            this.upstream = upstream;
+        }
+
+        private ServiceStatus snapshot() {
+            return new ServiceStatus(
+                    service,
+                    upstream,
+                    state.code(),
+                    reason,
+                    List.copyOf(desired),
+                    List.copyOf(actual),
+                    lastReconcileAt == null ? null : lastReconcileAt.toString(),
+                    lastSuccessAt == null ? null : lastSuccessAt.toString(),
+                    error,
+                    pendingWrites);
+        }
+    }
+}

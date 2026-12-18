@@ -9,4 +9,6 @@ public record KongCluster(
         String authHeader,
         String secretEnv,
         int timeoutSec,
-        boolean tlsInsecureSkipVerify) {}
+        boolean tlsInsecureSkipVerify,
+        boolean readonly,
+        String version) {}

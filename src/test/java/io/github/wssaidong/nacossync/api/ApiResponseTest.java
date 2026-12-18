@@ -29,13 +29,13 @@ class ApiResponseTest {
     }
 
     @Test
-    void notImplementedReturns501Envelope() {
-        ResponseEntity<ApiResponse<Void>> entity = ApiResponses.notImplemented();
+    void emptyReturns200SuccessEnvelope() {
+        ResponseEntity<ApiResponse<Void>> entity = ApiResponses.empty();
 
-        assertThat(entity.getStatusCode()).isEqualTo(HttpStatus.NOT_IMPLEMENTED);
+        assertThat(entity.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(entity.getBody()).isNotNull();
-        assertThat(entity.getBody().code()).isEqualTo(501);
-        assertThat(entity.getBody().success()).isFalse();
+        assertThat(entity.getBody().code()).isZero();
+        assertThat(entity.getBody().success()).isTrue();
     }
 
     @Test

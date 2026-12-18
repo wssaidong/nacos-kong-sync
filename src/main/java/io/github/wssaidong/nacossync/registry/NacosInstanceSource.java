@@ -53,8 +53,8 @@ public final class NacosInstanceSource implements InstanceSource {
         String path = listPath();
         NacosCredentials.Resolved creds = credentials
                 .resolve(registry)
-                .orElseThrow(() ->
-                        new NacosRequestException("registry [" + registry.name() + "] credentials not resolvable"));
+                .orElseThrow(() -> new NacosCredentialsMissingException(
+                        "registry [" + registry.name() + "] credentials not resolvable"));
         boolean withAuth = !creds.username().isEmpty();
         if (withAuth && token == null) {
             login(creds);

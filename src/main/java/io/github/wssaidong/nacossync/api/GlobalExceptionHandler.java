@@ -1,10 +1,12 @@
 package io.github.wssaidong.nacossync.api;
 
+import io.github.wssaidong.nacossync.naming.NameValidationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
@@ -39,6 +41,21 @@ public class GlobalExceptionHandler {
     })
     public ResponseEntity<ApiResponse<Void>> handleBadRequest() {
         return envelope(HttpStatus.BAD_REQUEST, "invalid request");
+    }
+
+    @ExceptionHandler(NameValidationException.class)
+    public ResponseEntity<ApiResponse<Void>> handleNameValidation(NameValidationException e) {
+        return envelope(HttpStatus.BAD_REQUEST, e.getMessage());
+    }
+
+    @ExceptionHandler(ApiException.class)
+    public ResponseEntity<ApiResponse<Void>> handleApi(ApiException e) {
+        return envelope(e.status(), e.getMessage());
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleUnsupportedMediaType() {
+        return envelope(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "unsupported media type");
     }
 
     @ExceptionHandler(Exception.class)

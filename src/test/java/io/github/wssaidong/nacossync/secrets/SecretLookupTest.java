@@ -55,4 +55,14 @@ class SecretLookupTest {
         Files.setPosixFilePermissions(file, java.nio.file.attribute.PosixFilePermissions.fromString("---------"));
         assertThat(lookupWith(Map.of()).lookup("TOKEN")).isEmpty();
     }
+
+    @Test
+    void unsafeSecretNamesAreRejected() throws IOException {
+        Files.writeString(tempDir.resolve("TOKEN"), "secret");
+        SecretLookup lookup = lookupWith(Map.of());
+        assertThat(lookup.lookup("../TOKEN")).isEmpty();
+        assertThat(lookup.lookup("sub/TOKEN")).isEmpty();
+        assertThat(lookup.lookup("TOKEN..x")).isEmpty();
+        assertThat(lookup.lookup("TOKEN;rm")).isEmpty();
+    }
 }

@@ -1,0 +1,58 @@
+package io.github.wssaidong.nacossync.manager;
+
+import io.github.wssaidong.nacossync.domain.KongCluster;
+import io.github.wssaidong.nacossync.domain.Registry;
+import io.github.wssaidong.nacossync.domain.Subscription;
+import io.github.wssaidong.nacossync.kong.KongAdminClient;
+import io.github.wssaidong.nacossync.metrics.SyncMetrics;
+import io.github.wssaidong.nacossync.naming.ServiceUpstreams;
+import io.github.wssaidong.nacossync.registry.NacosCredentials;
+import io.github.wssaidong.nacossync.registry.NacosInstanceSource;
+import io.github.wssaidong.nacossync.registry.NacosNotifier;
+import io.github.wssaidong.nacossync.registry.NacosNotifierFactory;
+import io.github.wssaidong.nacossync.secrets.SecretLookup;
+import io.github.wssaidong.nacossync.sync.InstanceSource;
+import io.github.wssaidong.nacossync.sync.KongGateway;
+import io.github.wssaidong.nacossync.sync.SyncEngine;
+import java.util.Map;
+import java.util.Optional;
+import org.springframework.stereotype.Component;
+
+/**
+ * 把一条订阅的配置装配成同步器;生产用真实 Nacos/Kong 客户端,测试可用假实现替换。
+ */
+@Component
+public class SyncEngineFactory {
+
+    private final NacosNotifierFactory notifierFactory;
+    private final SecretLookup secrets;
+    private final SyncMetrics metrics;
+
+    public SyncEngineFactory(NacosNotifierFactory notifierFactory, SecretLookup secrets, SyncMetrics metrics) {
+        this.notifierFactory = notifierFactory;
+        this.secrets = secrets;
+        this.metrics = metrics;
+    }
+
+    public SyncEngine create(Subscription subscription, Registry registry, KongCluster cluster) {
+        Map<String, String> resolved = ServiceUpstreams.resolve(subscription, registry.name());
+        NacosCredentials credentials = new NacosCredentials(secrets);
+        NacosNotifier notifier = createNotifierIfPush(subscription, registry, credentials);
+        InstanceSource source = new NacosInstanceSource(
+                registry, subscription.namespace(), subscription.group(), credentials, notifier);
+        KongGateway gateway = new KongAdminClient(cluster, secrets);
+        return new SyncEngine(subscription, registry, cluster, resolved, source, gateway, metrics, System::nanoTime);
+    }
+
+    private NacosNotifier createNotifierIfPush(
+            Subscription subscription, Registry registry, NacosCredentials credentials) {
+        if (!"push".equals(registry.effectiveTransport())) {
+            return null;
+        }
+        Optional<NacosCredentials.Resolved> resolved = credentials.resolve(registry);
+        if (resolved.isEmpty()) {
+            return null;
+        }
+        return notifierFactory.create(registry, subscription.namespace(), resolved.get());
+    }
+}

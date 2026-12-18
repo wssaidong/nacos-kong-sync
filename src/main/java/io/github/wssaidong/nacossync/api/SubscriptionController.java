@@ -1,53 +1,71 @@
 package io.github.wssaidong.nacossync.api;
 
+import io.github.wssaidong.nacossync.api.ApiModels.SubscriptionRequest;
+import io.github.wssaidong.nacossync.api.ApiModels.SubscriptionView;
+import io.github.wssaidong.nacossync.api.ApiModels.SyncRequest;
+import io.github.wssaidong.nacossync.api.ApiModels.TriggeredView;
+import io.github.wssaidong.nacossync.sync.SubscriptionStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 订阅管理接口(设计第 7 节)。骨架阶段路径先留着,统一 501。
+ * 订阅管理接口(设计第 7 节)。
  */
 @RestController
 @RequestMapping("/api/v1/subscriptions")
 public class SubscriptionController {
 
+    private final SubscriptionService service;
+
+    public SubscriptionController(SubscriptionService service) {
+        this.service = service;
+    }
+
     @PostMapping
-    public ResponseEntity<ApiResponse<Void>> create() {
-        return ApiResponses.notImplemented();
+    public ResponseEntity<ApiResponse<SubscriptionView>> create(@RequestBody SubscriptionRequest request) {
+        return ApiResponses.created(service.create(request));
     }
 
     @GetMapping
-    public ResponseEntity<ApiResponse<Void>> list() {
-        return ApiResponses.notImplemented();
+    public ResponseEntity<ApiResponse<ApiResponses.ListData<SubscriptionView>>> list(
+            @RequestParam(value = "kong", required = false) String kong,
+            @RequestParam(value = "registry", required = false) String registry) {
+        return ApiResponses.list(service.list(kong, registry));
     }
 
     @GetMapping("/{name}")
-    public ResponseEntity<ApiResponse<Void>> get(@PathVariable String name) {
-        return ApiResponses.notImplemented();
+    public ResponseEntity<ApiResponse<SubscriptionView>> get(@PathVariable String name) {
+        return ApiResponses.ok(service.get(name));
     }
 
     @PutMapping("/{name}")
-    public ResponseEntity<ApiResponse<Void>> update(@PathVariable String name) {
-        return ApiResponses.notImplemented();
+    public ResponseEntity<ApiResponse<SubscriptionView>> update(
+            @PathVariable String name, @RequestBody SubscriptionRequest request) {
+        return ApiResponses.ok(service.update(name, request));
     }
 
     @DeleteMapping("/{name}")
     public ResponseEntity<ApiResponse<Void>> delete(@PathVariable String name) {
-        return ApiResponses.notImplemented();
+        service.delete(name);
+        return ApiResponses.empty();
     }
 
     @PostMapping("/{name}/sync")
-    public ResponseEntity<ApiResponse<Void>> sync(@PathVariable String name) {
-        return ApiResponses.notImplemented();
+    public ResponseEntity<ApiResponse<TriggeredView>> sync(
+            @PathVariable String name, @RequestBody(required = false) SyncRequest request) {
+        return ApiResponses.ok(service.trigger(name, request));
     }
 
     @GetMapping("/{name}/status")
-    public ResponseEntity<ApiResponse<Void>> status(@PathVariable String name) {
-        return ApiResponses.notImplemented();
+    public ResponseEntity<ApiResponse<SubscriptionStatus>> status(@PathVariable String name) {
+        return ApiResponses.ok(service.status(name));
     }
 }

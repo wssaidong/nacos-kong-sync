@@ -16,14 +16,28 @@ public final class RegistryVersionDetector {
         NacosHttp http = new NacosHttp(registry);
         int v3 = http.get("/v3/client/ns/instance/list", Map.of("serviceName", PROBE_SERVICE), null)
                 .status();
-        if (v3 != 404) {
+        if (isDetected(v3)) {
             return "3.x";
+        }
+        if (v3 != 404) {
+            throw unexpected("v3 client", v3);
         }
         int v2 = http.get("/v2/ns/instance/list", Map.of("serviceName", PROBE_SERVICE), null)
                 .status();
-        if (v2 != 404) {
+        if (isDetected(v2)) {
             return "2.x";
         }
+        if (v2 != 404) {
+            throw unexpected("v2 list", v2);
+        }
         return "1.x";
+    }
+
+    private static boolean isDetected(int status) {
+        return status == 200 || status == 403;
+    }
+
+    private static NacosRequestException unexpected(String api, int status) {
+        return new NacosRequestException("version probe on " + api + " returned HTTP " + status);
     }
 }

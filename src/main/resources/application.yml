@@ -8,9 +8,12 @@ spring:
       # SQLite 单写者:连接池保持 1,写并发由应用层串行化
       maximum-pool-size: 1
       minimum-idle: 1
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+    default-property-inclusion: NON_NULL
 
 server:
-  port: 8080
+  port: ${NKS_PORT:8080}
 
 management:
   endpoints:
@@ -24,3 +27,12 @@ management:
 nks:
   api-key: ${NKS_API_KEY:}
   data-dir: ${NKS_DATA_DIR:./data}
+  secret-dir: ${NKS_SECRET_DIR:}
+  list-ttl-sec: ${NKS_LIST_TTL_SEC:60}
+
+logging:
+  level:
+    root: ${NKS_LOG_LEVEL:INFO}
+  structured:
+    format:
+      console: ${NKS_LOG_FORMAT:ecs}

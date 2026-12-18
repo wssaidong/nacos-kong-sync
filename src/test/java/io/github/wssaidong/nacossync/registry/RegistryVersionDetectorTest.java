@@ -87,6 +87,25 @@ class RegistryVersionDetectorTest {
     }
 
     @Test
+    void unexpectedV3StatusIsAnErrorNot3x() {
+        server.enqueue(new MockResponse().setResponseCode(500).setBody("{\"message\":\"boom\"}"));
+        assertThatThrownBy(() -> detector.detect(registry()))
+                .isInstanceOf(NacosRequestException.class)
+                .hasMessageContaining("500");
+        assertThat(server.getRequestCount()).isEqualTo(1);
+    }
+
+    @Test
+    void unexpectedV2StatusIsAnErrorNot2x() {
+        server.enqueue(new MockResponse().setResponseCode(404));
+        server.enqueue(new MockResponse().setResponseCode(500).setBody("{\"message\":\"boom\"}"));
+        assertThatThrownBy(() -> detector.detect(registry()))
+                .isInstanceOf(NacosRequestException.class)
+                .hasMessageContaining("500");
+        assertThat(server.getRequestCount()).isEqualTo(2);
+    }
+
+    @Test
     void unreachableAddressThrows() throws Exception {
         MockWebServer dead = new MockWebServer();
         dead.start();
