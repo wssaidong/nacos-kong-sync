@@ -1,0 +1,192 @@
+# 管理 API
+
+所有业务接口（包括 `/actuator/prometheus`）要求请求头 `X-API-Key: <NKS_API_KEY>`；`/actuator/health` 公开。未配置 `NKS_API_KEY` 时，除健康检查外一律 `401`。
+
+统一返回外壳：
+
+```json
+{"success": true, "code": 0, "message": null, "data": {}}
+```
+
+列表 `data` 为 `{"items": [...], "total": n}`。字段名使用 snake_case。
+
+## 错误码
+
+| HTTP | 场景 |
+| --- | --- |
+| 400 | 参数不合法：名称、地址、版本、transport、端口、timeout、`empty_grace_sec`、不可变字段修改、非法 services 写法 |
+| 401 | 缺失或错误的 `X-API-Key` |
+| 404 | 对象不存在 |
+| 409 | 重名；upstream 已被其它订阅占用；upstream 已存在且不是本组件管理（未显式指定 upstream 名 + `adopt_existing=true`）；删除仍被订阅引用的注册中心/Kong 集群 |
+| 422 | 连不上 Kong/Nacos、版本不是 Kong 3.x、凭据未配置或验证失败 |
+| 500 | 内部错误（响应只返回 `internal error`，不暴露异常类名） |
+
+错误响应示例：
+
+```json
+{"success": false, "code": 409, "message": "upstream [x] is already managed by another subscription", "data": null}
+```
+
+## Kong 集群
+
+### `POST /api/v1/kong-clusters`
+
+新增时连接一次 Kong Admin API 根路径探测版本；只接受 `3.x`，否则 `422`。
+
+```json
+{
+  "name": "kong-prod",
+  "admin_url": "http://kong-admin.example.com:8001",
+  "auth_header": "Kong-Admin-Token",
+  "secret_env": "KONG_PROD_ADMIN_TOKEN",
+  "readonly": false,
+  "timeout_sec": 10,
+  "tls_insecure_skip_verify": false
+}
+```
+
+- `auth_header` 与 `secret_env` 必须同时为空或同时设置；`readonly` 第一批仅做安全停写与状态展示。
+- `timeout_sec` / `tls_insecure_skip_verify` 也可放在 `options` 对象里；`options.context_path` 仅注册中心使用。
+- 返回：`201` + `KongClusterView`，其中包含探测到的 `version`。
+
+### 其它接口
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/api/v1/kong-clusters` | 列出 |
+| `GET` | `/api/v1/kong-clusters/{name}` | 查询 |
+| `PUT` | `/api/v1/kong-clusters/{name}` | 修改（会重新探测版本并重载受影响的订阅） |
+| `DELETE` | `/api/v1/kong-clusters/{name}` | 删除；仍被订阅引用返回 `409` |
+| `GET` | `/api/v1/kong-clusters/{name}/status` | 连通性、版本、`readonly`、`tls_insecure_skip_verify`、挂载的订阅状态 |
+
+Kong 集群状态示例：
+
+```json
+{
+  "success": true, "code": 0, "message": null,
+  "data": {
+    "name": "kong-prod",
+    "connected": true,
+    "version": "3.9.2",
+    "readonly": false,
+    "tls_insecure_skip_verify": false,
+    "error": null,
+    "subscriptions": []
+  }
+}
+```
+
+## Nacos 注册中心
+
+### `POST /api/v1/registries`
+
+```json
+{
+  "name": "nacos-a",
+  "addresses": ["nacos-a1.example.com:8848", "nacos-a2.example.com:8848"],
+  "version": "3.x",
+  "transport": "auto",
+  "poll_interval_sec": 10,
+  "username": "nacos",
+  "secret_env": "NACOS_A_PASSWORD",
+  "options": {"context_path": "/nacos", "timeout_sec": 10, "tls_insecure_skip_verify": false}
+}
+```
+
+- `version` 留空时自动探测（v3 client 200/403 → `3.x`；否则 v2 200/403 → `2.x`；否则 `1.x`）；新增/修改都会执行一次真实实例查询验凭据。
+- `transport`：`auto`（默认，1.x 轮询、2.x/3.x 推送） / `push` / `poll`；1.x 不允许 `push`。
+- `username` 与 `secret_env` 必须同时为空或同时设置。
+- 返回 `201` + `RegistryView`（包含 `effective_transport`，不包含任何凭据内容）。
+
+### 其它接口
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/api/v1/registries` | 列出 |
+| `GET` | `/api/v1/registries/{name}` | 查询 |
+| `PUT` | `/api/v1/registries/{name}` | 修改（重新探测/验凭据并重载受影响的订阅） |
+| `DELETE` | `/api/v1/registries/{name}` | 删除；仍被订阅引用返回 `409` |
+| `GET` | `/api/v1/registries/{name}/status` | 连通性、版本、通道、TLS 跳过标记、挂载的订阅状态 |
+
+## 订阅
+
+### `POST /api/v1/subscriptions`
+
+```json
+{
+  "name": "demo",
+  "kong_cluster": "kong-prod",
+  "registry": "nacos-a",
+  "namespace": "public",
+  "group": "DEFAULT_GROUP",
+  "services": ["demo-svc", "user-svc"],
+  "adopt_existing": false,
+  "empty_grace_sec": 300,
+  "enabled": true,
+  "upstream_config": {
+    "algorithm": "round-robin",
+    "hash_on": "none",
+    "hash_fallback": "none"
+  }
+}
+```
+
+`services` 两种写法：
+
+- 服务名数组：upstream 名自动生成 `nacos.<registry>.<namespace>[.<group>].<service>`。
+- 服务名到显式 upstream 名的对象：`{"demo-svc": "my-prefix.demo-svc"}`。显式名字必须符合 Kong 主机名规则，且接管已有外部 upstream 时必须同时设置 `adopt_existing: true`。
+
+规则：
+
+- `name` 只允许小写字母、数字和连字符；`kong_cluster`、`registry`、`namespace` 创建后不能修改。
+- 自动生成或显式指定的 upstream 名在同一 Kong 集群内不能与其它订阅冲突（`409`）。
+- `empty_grace_sec` 默认 `300`；`0` 表示 5 秒复查后立即摘除；`-1` 表示永不摘除只告警。
+- 返回 `201` + `SubscriptionView`，`services` 数组包含每个服务解析出的 `upstream`。
+
+### 其它接口
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/api/v1/subscriptions?kong=&registry=` | 列出，可按 Kong 集群/注册中心过滤 |
+| `GET` | `/api/v1/subscriptions/{name}` | 查询 |
+| `PUT` | `/api/v1/subscriptions/{name}` | 修改可写字段并重启该订阅同步器 |
+| `DELETE` | `/api/v1/subscriptions/{name}` | 删除；Kong 上 upstream/targets 保留 |
+| `POST` | `/api/v1/subscriptions/{name}/sync` | 立即触发对账；body 可带 `{"services": ["demo-svc"]}`，留空触发全部 |
+| `GET` | `/api/v1/subscriptions/{name}/status` | 每个服务的期望、实际、状态、最近时间与错误 |
+
+状态响应示例：
+
+```json
+{
+  "success": true, "code": 0, "message": null,
+  "data": {
+    "name": "demo",
+    "state": "synced",
+    "services": [
+      {
+        "service": "demo-svc",
+        "upstream": "nacos.nacos-a.public.demo-svc",
+        "state": "synced",
+        "reason": null,
+        "desired": [{"target": "10.0.0.1:8001", "weight": 200}],
+        "actual": [{"id": "t1", "target": "10.0.0.1:8001", "weight": 200}],
+        "last_reconcile_at": "2026-12-19T03:00:00Z",
+        "last_success_at": "2026-12-19T03:00:00Z",
+        "error": null,
+        "pending_writes": 0
+      }
+    ]
+  }
+}
+```
+
+服务状态取值：`pending`、`synced`、`empty`、`drained`、`error`、`unconfigured`、`disabled`。`reason` 在空状态时给出 `no_instances` / `all_unhealthy` / `all_disabled`；只读集群出现待写变更时 `reason=readonly` 并给出 `pending_writes`。
+
+## 指标与健康检查
+
+- `GET /actuator/health`（公开）：存活/就绪健康状态。
+- `GET /actuator/prometheus`（需 `X-API-Key`）：Prometheus 指标，包括 `nks_reconcile_total`、`nks_reconcile_duration_seconds`、`nks_last_success_timestamp`、`nks_subscription_synced`、`nks_targets`、`nks_service_state`、`nks_kong_request_duration_seconds`。
+
+## 审计日志
+
+所有写操作输出一行 `audit` 日志，包含来源 IP（`X-Forwarded-For` 第一个地址或远端地址）、动作、对象名和结果。

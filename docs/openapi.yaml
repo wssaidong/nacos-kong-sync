@@ -1,0 +1,620 @@
+openapi: 3.1.0
+info:
+  title: nacos-kong-sync Management API
+  version: 0.1.0
+  description: 管理 Kong 集群、Nacos 注册中心与同步订阅；统一使用 X-API-Key 鉴权。
+servers:
+  - url: http://localhost:8080
+security:
+  - ApiKey: []
+paths:
+  /api/v1/kong-clusters:
+    get:
+      summary: 列出 Kong 集群
+      responses:
+        '200':
+          description: 列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KongClusterList'
+        '401':
+          $ref: '#/components/responses/Error'
+    post:
+      summary: 新增 Kong 集群
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KongClusterRequest'
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KongClusterEnvelope'
+        '400':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/kong-clusters/{name}:
+    parameters:
+      - $ref: '#/components/parameters/Name'
+    get:
+      summary: 查询 Kong 集群
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KongClusterEnvelope'
+        '404':
+          $ref: '#/components/responses/Error'
+    put:
+      summary: 修改 Kong 集群
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KongClusterRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KongClusterEnvelope'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+    delete:
+      summary: 删除 Kong 集群
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Envelope'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/v1/kong-clusters/{name}/status:
+    parameters:
+      - $ref: '#/components/parameters/Name'
+    get:
+      summary: Kong 集群状态
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KongClusterStatusEnvelope'
+        '404':
+          $ref: '#/components/responses/Error'
+  /api/v1/registries:
+    get:
+      summary: 列出注册中心
+      responses:
+        '200':
+          description: 列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegistryList'
+    post:
+      summary: 新增 Nacos 注册中心
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegistryRequest'
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegistryEnvelope'
+        '400':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/registries/{name}:
+    parameters:
+      - $ref: '#/components/parameters/Name'
+    get:
+      summary: 查询注册中心
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegistryEnvelope'
+        '404':
+          $ref: '#/components/responses/Error'
+    put:
+      summary: 修改注册中心
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegistryRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegistryEnvelope'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+    delete:
+      summary: 删除注册中心
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Envelope'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/v1/registries/{name}/status:
+    parameters:
+      - $ref: '#/components/parameters/Name'
+    get:
+      summary: 注册中心状态
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegistryStatusEnvelope'
+        '404':
+          $ref: '#/components/responses/Error'
+  /api/v1/subscriptions:
+    get:
+      summary: 列出订阅
+      parameters:
+        - in: query
+          name: kong
+          schema: {type: string}
+        - in: query
+          name: registry
+          schema: {type: string}
+      responses:
+        '200':
+          description: 列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionList'
+    post:
+      summary: 新增订阅
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubscriptionRequest'
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionEnvelope'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/subscriptions/{name}:
+    parameters:
+      - $ref: '#/components/parameters/Name'
+    get:
+      summary: 查询订阅
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionEnvelope'
+        '404':
+          $ref: '#/components/responses/Error'
+    put:
+      summary: 修改订阅
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubscriptionRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionEnvelope'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+    delete:
+      summary: 删除订阅
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Envelope'
+        '404':
+          $ref: '#/components/responses/Error'
+  /api/v1/subscriptions/{name}/sync:
+    parameters:
+      - $ref: '#/components/parameters/Name'
+    post:
+      summary: 立即触发对账
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                services:
+                  type: array
+                  items: {type: string}
+      responses:
+        '200':
+          description: 已触发
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: {type: boolean}
+                  code: {type: integer}
+                  message: {type: string, nullable: true}
+                  data:
+                    type: object
+                    properties:
+                      triggered:
+                        type: array
+                        items: {type: string}
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /api/v1/subscriptions/{name}/status:
+    parameters:
+      - $ref: '#/components/parameters/Name'
+    get:
+      summary: 订阅状态
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionStatusEnvelope'
+        '404':
+          $ref: '#/components/responses/Error'
+components:
+  securitySchemes:
+    ApiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+  parameters:
+    Name:
+      in: path
+      name: name
+      required: true
+      schema: {type: string}
+  responses:
+    Error:
+      description: 统一错误响应
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Envelope'
+  schemas:
+    Envelope:
+      type: object
+      properties:
+        success: {type: boolean}
+        code: {type: integer}
+        message: {type: string, nullable: true}
+        data: {}
+    Options:
+      type: object
+      properties:
+        timeout_sec: {type: integer, minimum: 1, maximum: 300}
+        tls_insecure_skip_verify: {type: boolean}
+        context_path: {type: string}
+    KongClusterRequest:
+      type: object
+      required: [name, admin_url]
+      properties:
+        name: {type: string, pattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'}
+        admin_url: {type: string, format: uri}
+        auth_header: {type: string, nullable: true}
+        secret_env: {type: string, nullable: true}
+        readonly: {type: boolean, default: false}
+        timeout_sec: {type: integer, minimum: 1, maximum: 300, default: 10}
+        tls_insecure_skip_verify: {type: boolean, default: false}
+        options:
+          $ref: '#/components/schemas/Options'
+    KongCluster:
+      type: object
+      properties:
+        name: {type: string}
+        admin_url: {type: string}
+        auth_header: {type: string, nullable: true}
+        secret_env: {type: string, nullable: true}
+        timeout_sec: {type: integer}
+        tls_insecure_skip_verify: {type: boolean}
+        readonly: {type: boolean}
+        version: {type: string}
+    KongClusterEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/KongCluster'
+    KongClusterList:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                items:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/KongCluster'
+                total: {type: integer}
+    KongClusterStatusEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                name: {type: string}
+                connected: {type: boolean}
+                version: {type: string, nullable: true}
+                readonly: {type: boolean}
+                tls_insecure_skip_verify: {type: boolean}
+                error: {type: string, nullable: true}
+                subscriptions:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/SubscriptionStatus'
+    RegistryRequest:
+      type: object
+      required: [name, addresses]
+      properties:
+        name: {type: string, pattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'}
+        addresses:
+          type: array
+          minItems: 1
+          items: {type: string}
+        version: {type: string, enum: ['1.x', '2.x', '3.x'], nullable: true}
+        transport: {type: string, enum: [auto, push, poll], default: auto}
+        poll_interval_sec: {type: integer, minimum: 1, maximum: 3600, default: 10}
+        username: {type: string, nullable: true}
+        secret_env: {type: string, nullable: true}
+        context_path: {type: string}
+        timeout_sec: {type: integer, minimum: 1, maximum: 300, default: 10}
+        tls_insecure_skip_verify: {type: boolean, default: false}
+        options:
+          $ref: '#/components/schemas/Options'
+    Registry:
+      type: object
+      properties:
+        name: {type: string}
+        addresses:
+          type: array
+          items: {type: string}
+        version: {type: string, nullable: true}
+        transport: {type: string}
+        effective_transport: {type: string}
+        poll_interval_sec: {type: integer}
+        username: {type: string, nullable: true}
+        secret_env: {type: string, nullable: true}
+        context_path: {type: string}
+        timeout_sec: {type: integer}
+        tls_insecure_skip_verify: {type: boolean}
+    RegistryEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/Registry'
+    RegistryList:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                items:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/Registry'
+                total: {type: integer}
+    RegistryStatusEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                name: {type: string}
+                connected: {type: boolean}
+                version: {type: string, nullable: true}
+                transport: {type: string}
+                effective_transport: {type: string}
+                tls_insecure_skip_verify: {type: boolean}
+                error: {type: string, nullable: true}
+                subscriptions:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/SubscriptionStatus'
+    ServiceRef:
+      type: object
+      properties:
+        service: {type: string}
+        upstream: {type: string}
+    UpstreamConfig:
+      type: object
+      properties:
+        algorithm: {type: string}
+        hash_on: {type: string}
+        hash_fallback: {type: string}
+        hash_on_header: {type: string}
+        hash_fallback_header: {type: string}
+        healthchecks: {type: object}
+    SubscriptionRequest:
+      type: object
+      required: [name, kong_cluster, registry, services]
+      properties:
+        name: {type: string, pattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'}
+        kong_cluster: {type: string}
+        registry: {type: string}
+        namespace: {type: string, default: public}
+        group: {type: string, default: DEFAULT_GROUP}
+        services:
+          oneOf:
+            - type: array
+              items: {type: string}
+            - type: object
+              additionalProperties: {type: string}
+        adopt_existing: {type: boolean, default: false}
+        upstream_config:
+          $ref: '#/components/schemas/UpstreamConfig'
+        empty_grace_sec: {type: integer, minimum: -1, default: 300}
+        enabled: {type: boolean, default: true}
+    Subscription:
+      type: object
+      properties:
+        name: {type: string}
+        kong_cluster: {type: string}
+        registry: {type: string}
+        namespace: {type: string}
+        group: {type: string}
+        services:
+          type: array
+          items:
+            $ref: '#/components/schemas/ServiceRef'
+        adopt_existing: {type: boolean}
+        upstream_config:
+          $ref: '#/components/schemas/UpstreamConfig'
+        empty_grace_sec: {type: integer}
+        enabled: {type: boolean}
+    SubscriptionEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/Subscription'
+    SubscriptionList:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                items:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/Subscription'
+                total: {type: integer}
+    DesiredTarget:
+      type: object
+      properties:
+        target: {type: string}
+        weight: {type: integer}
+    ActualTarget:
+      type: object
+      properties:
+        id: {type: string}
+        target: {type: string}
+        weight: {type: integer}
+    ServiceStatus:
+      type: object
+      properties:
+        service: {type: string}
+        upstream: {type: string}
+        state:
+          type: string
+          enum: [pending, synced, empty, drained, error, unconfigured, disabled]
+        reason: {type: string, nullable: true}
+        desired:
+          type: array
+          items:
+            $ref: '#/components/schemas/DesiredTarget'
+        actual:
+          type: array
+          items:
+            $ref: '#/components/schemas/ActualTarget'
+        last_reconcile_at: {type: string, format: date-time, nullable: true}
+        last_success_at: {type: string, format: date-time, nullable: true}
+        error: {type: string, nullable: true}
+        pending_writes: {type: integer}
+    SubscriptionStatus:
+      type: object
+      properties:
+        name: {type: string}
+        state:
+          type: string
+          enum: [pending, synced, empty, drained, error, unconfigured, disabled]
+        services:
+          type: array
+          items:
+            $ref: '#/components/schemas/ServiceStatus'
+    SubscriptionStatusEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/SubscriptionStatus'

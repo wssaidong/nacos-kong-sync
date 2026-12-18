@@ -1,36 +1,140 @@
 # nacos-kong-sync
 
-把 Nacos 上的服务实例同步成 Kong 的 Upstream 和 Targets。
+把 Nacos 上的服务实例同步成 Kong 的 Upstream 和 Targets。独立运行、自带管理 API 与 SQLite 存储，一个实例集中管理多个 Kong 集群。
 
-- 设计方案:[docs/design.md](docs/design.md)(Java 版,20 节 + 附录)——**开工依据**
-- 完整参考:[docs/design-full-2026-11-30.md](docs/design-full-2026-11-30.md)(另一份更长的合并版:故障分析、容量与性能、上线运维、证据清单);两版的差异和取舍写在 design.md 的附录 B
-- 源码核对结论:[docs/verified-facts.md](docs/verified-facts.md)
-- 实测记录:[docs/evidence/](docs/evidence/)(Kong 数据面行为、Kong 2.8.1 的 target 行为、Nacos 各版本接口路径)
-- 状态:第一阶段「实测」进行中,实测记录写在 `probes/`
+## 功能
 
-## 这是什么
-
-一个独立运行的服务。你通过它的管理 API 登记 Nacos 注册中心、Kong 集群和订阅,它把订阅服务的可用实例写成 Kong 的 Upstream 和 Targets。
-
-- 只写 Upstream 和 Targets。Service、Route 仍然由原来的流程管理。
-- Kong 第一批只支持 3.x(实例下线用 DELETE);2.x 放第二批。
-- Nacos 1.x、2.x、3.x 同时接入:2.x/3.x 用官方 Java 客户端收「变了」的信号,实例列表每次用 HTTP 现拉;1.x 只有 HTTP 轮询。
-- 组件自带管理 API(API Key 鉴权)和 SQLite 存储,一个实例集中管多个 Kong 集群。
-- 组件挂了不影响流量:Kong 保留最后一刻的 targets。
+- 只写 Upstream 和 Targets，Service、Route 仍由原流程管理。
+- Kong：第一批支持 3.x（登记时探测版本，非 3.x 拒绝并返回 422），实例下线用 `DELETE`。
+- Nacos：1.x、2.x、3.x 同时接入。2.x/3.x 默认用官方 Java 客户端接收「变了」的信号，实例列表每次用 HTTP 现拉；1.x 只有 HTTP 轮询；也可显式指定 `transport=poll`。
+- 管理 API：Kong 集群、Nacos 注册中心、订阅的增删改查，状态查询，手动触发对账；`X-API-Key` 鉴权。
+- 存储：SQLite（WAL）+ 编号 SQL 迁移脚本，配置都在一个文件里，备份即恢复。
+- 可靠性：拉不到 Nacos/Kong 时不动 Kong；空结果先 5 秒复查，再按 `empty_grace_sec`（默认 300 秒，0 立即摘，-1 永不摘）摘除；失败按 1/2/4/8/16/30 秒退避；Kong 401/403 停写 60 秒；同一服务连续 5 轮写入记漂移告警。
+- 可观测性：统一状态接口 + `/actuator/health` + `/actuator/prometheus` 指标；结构化 JSON 日志（默认 ECS，可切换）。
+- 组件挂了不影响流量：Kong 保留最后一刻的 targets。
 
 ## 技术栈
 
-Java 21 · Spring Boot 4 · Maven · SQLite(spring-jdbc)· Micrometer · JUnit 5 · Testcontainers
+Java 21 · Spring Boot 4.2 · Maven 3.9（Wrapper）· SQLite（spring-jdbc）· Micrometer · JUnit 5 · MockWebServer · Testcontainers 依赖 · Spotless + Checkstyle + JaCoCo
 
-## 怎么跑(开发中)
+## 快速开始
+
+要求：JDK 21、Maven Wrapper（仓库自带 `./mvnw`）。本地联调 Nacos/Kong 可用 Docker Compose；需要 `.devcontainer` 时用 VS Code / Dev Containers 打开仓库即可。
 
 ```bash
-mvn verify          # 编译 + 测试 + 覆盖率门禁
-mvn spring-boot:run # 启动(管理 API 默认 :8080)
+# 构建、测试、格式/静态检查、覆盖率门禁
+./mvnw verify
+
+# 启动(默认 :8080;必须先设置 NKS_API_KEY,否则除健康检查外一律 401)
+NKS_API_KEY=dev-key NKS_DATA_DIR=./data ./mvnw spring-boot:run
 ```
 
-环境变量:`NKS_API_KEY`(必填)、`NKS_LISTEN`(默认 `:8080`)、`NKS_DATA_DIR`(默认 `./data`)、`NKS_SECRET_DIR`、`NKS_LOG_LEVEL`。
+Docker：
+
+```bash
+docker build -t nacos-kong-sync:local .
+docker run --rm -p 8080:8080 \
+  -e NKS_API_KEY=dev-key \
+  -e NKS_DATA_DIR=/data \
+  -v nks-data:/data \
+  nacos-kong-sync:local
+```
+
+本地 Nacos 2.5.5 / 3.3.1 与 Kong 3.9.2（DB-backed）+ PostgreSQL：
+
+```bash
+docker compose -f compose/docker-compose.yml up -d
+# 带上本组件一起起:
+docker compose -f compose/docker-compose.yml --profile app up -d --build
+```
+
+所有 compose 账号、口令、token 都是本地一次性占位值，不要用于生产。
+
+### 环境变量
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `NKS_API_KEY` | 空 | 必填。管理 API 与 `/actuator/prometheus` 的 `X-API-Key` 值；也可放在 `NKS_SECRET_DIR/NKS_API_KEY` 文件 |
+| `NKS_LISTEN` | `8080` | 监听端口，支持 `8080` 或 `:8080` |
+| `NKS_PORT` | `8080` | `NKS_LISTEN` 未设置时的回退端口配置 |
+| `NKS_DATA_DIR` | `./data` | SQLite 文件与 nacos-client 缓存目录 |
+| `NKS_SECRET_DIR` | 空 | 凭据目录；Kong/Nacos 配置里只存文件名（`secret_env`），读取顺序为环境变量 → 该目录文件 |
+| `NKS_LOG_LEVEL` | `INFO` | 日志级别 |
+| `NKS_LOG_FORMAT` | `ecs` | 结构化日志格式：`ecs` / `logstash` / `gelf` |
+| `NKS_LIST_TTL_SEC` | `60` | 预留的列表缓存 TTL 配置 |
+
+### 第一次使用
+
+```bash
+# 1. 登记 Kong 集群(新增时会连 Admin API 探测版本)
+curl -sS -X POST http://127.0.0.1:8080/api/v1/kong-clusters \
+  -H 'X-API-Key: dev-key' -H 'Content-Type: application/json' \
+  -d '{"name":"kong-local","admin_url":"http://127.0.0.1:8001"}'
+
+# 2. 登记 Nacos 注册中心(新增时会探测版本并用真实查询验凭据)
+curl -sS -X POST http://127.0.0.1:8080/api/v1/registries \
+  -H 'X-API-Key: dev-key' -H 'Content-Type: application/json' \
+  -d '{"name":"nacos-local","addresses":["127.0.0.1:8848"],"transport":"poll"}'
+
+# 3. 新增订阅(默认 upstream 名 nacos.<registry>.<namespace>.<service>)
+curl -sS -X POST http://127.0.0.1:8080/api/v1/subscriptions \
+  -H 'X-API-Key: dev-key' -H 'Content-Type: application/json' \
+  -d '{"name":"demo","kong_cluster":"kong-local","registry":"nacos-local","services":["demo-svc"]}'
+
+# 4. 查看状态
+curl -sS -H 'X-API-Key: dev-key' http://127.0.0.1:8080/api/v1/subscriptions/demo/status
+```
+
+完整接口、错误码与返回示例见 [docs/api.md](docs/api.md)，OpenAPI 定义见 [docs/openapi.yaml](docs/openapi.yaml)。
+
+## 文档
+
+- 设计开工依据：[docs/design.md](docs/design.md)
+- 完整参考版：[docs/design-full-2026-11-30.md](docs/design-full-2026-11-30.md)
+- 源码核对事实：[docs/verified-facts.md](docs/verified-facts.md)
+- 实测/证据：[docs/evidence/](docs/evidence/)、[probes/](probes/)
+- 管理 API：[docs/api.md](docs/api.md)、[docs/openapi.yaml](docs/openapi.yaml)
+- 贡献指南：[CONTRIBUTING.md](CONTRIBUTING.md)
+- 安全策略：[SECURITY.md](SECURITY.md)
+- 变更记录：[CHANGELOG.md](CHANGELOG.md)
+
+## 开发与测试
+
+```bash
+./mvnw verify                  # 编译 + 单元/集成测试 + Spotless + Checkstyle + JaCoCo(≥80%)
+./mvnw -Pit verify             # 额外跑真实 Nacos/Kong 容器端到端冒烟(需要 Docker)
+./mvnw spotless:apply          # 应用 Palantir Java 格式与导入排序
+```
+
+- 单元测试用假实现覆盖对账状态机、空宽限、退避、重试、冲突恢复、凭据缺失、只读等分支。
+- 管理 API 测试用 MockWebServer 模拟 Kong/Nacos，覆盖 CRUD、鉴权、错误码、归属冲突与端到端同步链路。
+- `RealBackendsIT`（`-Pit` profile）用 Testcontainers 启动真实 PostgreSQL、Kong 3.9.2 与 Nacos 2.5.5 验证写入与实例拉取。
+- `.devcontainer/devcontainer.json` 提供 Java 21 + Maven + Docker-in-Docker + GitHub CLI 开发环境。
+
+### 项目结构
+
+```
+src/main/java/io/github/wssaidong/nacossync/
+  api/        管理 API 控制器、请求/响应模型、校验、API Key 过滤、审计日志、全局异常
+  config/     配置属性、数据目录准备、端口与共享 bean
+  domain/     KongCluster、Registry、Subscription、ServiceRef、Instance、Target、UpstreamConfig、UpstreamInfo
+  store/      SQLite 仓储、编号 SQL 迁移器(SchemaMigrator)
+  manager/    SubscriptionManager 生命周期、SyncEngineFactory
+  sync/       SyncEngine 对账状态机、InstanceSource/KongGateway 接口、地址归一化
+  registry/   Nacos HTTP 实例源、版本探测、凭据解析、nacos-client 通知封装
+  kong/       Kong Admin API 客户端(分页/重试/并发/鉴权冷却)
+  naming/     upstream 命名与合法性校验
+  secrets/    环境变量/凭据目录读取
+  net/        出站 HTTP 客户端(TLS 校验策略)
+  metrics/    Micrometer 指标
+src/main/resources/db/migration/  编号 SQL 迁移脚本
+src/test/java/                     单元测试与 MockWebServer 集成测试
+compose/                           本地 Nacos/Kong PostgreSQL 联调环境
+.devcontainer/                     Dev Container 配置
+docs/                              设计、API、证据文档
+probes/                            第一阶段实测探针(独立 Maven 模块,不参与生产构建)
+```
 
 ## 许可
 
-Apache-2.0,见 [LICENSE](LICENSE)。仓库里只放通用代码,不放任何集群地址、账号或内部域名。
+Apache-2.0，见 [LICENSE](LICENSE)。仓库里只放通用代码，不放任何集群地址、账号或内部域名。

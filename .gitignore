@@ -17,6 +17,8 @@ data/
 *.db-shm
 *.db-wal
 logs/
+secrets/
+.env
 
 # OS
 .DS_Store

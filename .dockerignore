@@ -1,0 +1,16 @@
+.git
+.gitignore
+.github
+.devcontainer
+.idea
+.vscode
+.DS_Store
+target
+data
+logs
+probes
+docs
+compose
+*.db
+*.db-shm
+*.db-wal

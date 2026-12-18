@@ -26,6 +26,10 @@ jobs:
           cache: 'maven'
       - name: Build with Maven
         run: ./mvnw -B -ntp verify
+      - name: Validate Compose file
+        run: docker compose -f compose/docker-compose.yml config -q
+      - name: Build Docker image
+        run: docker build -t nacos-kong-sync:ci .
       - name: Upload Test Reports
         if: always()
         uses: actions/upload-artifact@v7
@@ -34,4 +38,28 @@ jobs:
           path: |
             target/surefire-reports/
             target/site/jacoco/
+          retention-days: 7
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: 'maven'
+      - name: Run real-container integration tests
+        run: ./mvnw -B -ntp -Pit verify
+      - name: Upload Integration Test Reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: integration-test-reports
+          path: target/surefire-reports/
           retention-days: 7
