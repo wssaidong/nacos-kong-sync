@@ -19,6 +19,8 @@
 ```bash
 ./mvnw -Pit verify
 ```
+
+这组测试会启动 PostgreSQL、Kong 3.9.2/3.0.1、Nacos 2.5.5/3.3.1 容器，覆盖 `FullStackE2EIT` 与 `RestartE2EIT` 的全部端到端场景；开发时可用 `-Pit -Dit.excludes=none -Dtest=FullStackE2EIT#<method> test` 只跑单个场景。
 门禁包含：JUnit 测试、Spotless（Palantir Java 格式 + 导入排序）、Checkstyle（单文件 ≤800 行、方法 ≤50 行、禁止通配导入/空 catch/`IllegalCatch` 等）以及 JaCoCo 行覆盖率 ≥80%。
 
 ## 代码约定

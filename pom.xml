@@ -27,6 +27,7 @@
     <spotless.version>3.12.0</spotless.version>
     <checkstyle-plugin.version>3.6.0</checkstyle-plugin.version>
     <checkstyle.version>14.5.0</checkstyle.version>
+    <it.excludes>**/*IT.java</it.excludes>
   </properties>
 
   <dependencies>
@@ -93,7 +94,7 @@
         <artifactId>maven-surefire-plugin</artifactId>
         <configuration>
           <excludes>
-            <exclude>**/*IT.java</exclude>
+            <exclude>${it.excludes}</exclude>
           </excludes>
         </configuration>
       </plugin>

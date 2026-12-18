@@ -102,13 +102,13 @@ curl -sS -H 'X-API-Key: dev-key' http://127.0.0.1:8080/api/v1/subscriptions/demo
 
 ```bash
 ./mvnw verify                  # 编译 + 单元/集成测试 + Spotless + Checkstyle + JaCoCo(≥80%)
-./mvnw -Pit verify             # 额外跑真实 Nacos/Kong 容器端到端冒烟(需要 Docker)
+./mvnw -Pit verify             # 额外跑真实容器完整 E2E(需要 Docker)
 ./mvnw spotless:apply          # 应用 Palantir Java 格式与导入排序
 ```
 
 - 单元测试用假实现覆盖对账状态机、空宽限、退避、重试、冲突恢复、凭据缺失、只读等分支。
 - 管理 API 测试用 MockWebServer 模拟 Kong/Nacos，覆盖 CRUD、鉴权、错误码、归属冲突与端到端同步链路。
-- `RealBackendsIT`（`-Pit` profile）用 Testcontainers 启动真实 PostgreSQL、Kong 3.9.2 与 Nacos 2.5.5 验证写入与实例拉取。
+- `-Pit` profile 用 Testcontainers 启动真实 PostgreSQL、Kong 3.9.2 / 3.0.1、Nacos 2.5.5 与 Nacos 3.3.1(开启鉴权),运行 `FullStackE2EIT` 与 `RestartE2EIT`:覆盖设计第 14 节端到端场景 1–17(多集群/多注册中心隔离、实例注册/注销/权重、冲突与接管、空宽限三档、全不健康与保护阈值、停用/删除保留 Kong 实体、Nacos/Kong 网络故障隔离与恢复、Kong 数据面真实流量、版本矩阵、Nacos 2.x/3.x 轮询与 gRPC 推送通道)以及组件重启后从 SQLite 恢复订阅并立即对账。
 - `.devcontainer/devcontainer.json` 提供 Java 21 + Maven + Docker-in-Docker + GitHub CLI 开发环境。
 
 ### 项目结构

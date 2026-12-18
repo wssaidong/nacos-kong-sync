@@ -15,6 +15,7 @@
 - Micrometer/Prometheus 指标、`/actuator/health`、统一状态快照（七种服务状态）。
 - 结构化 JSON 日志（ECS，可通过 `NKS_LOG_FORMAT` 切换），数据目录自动创建与 SQLite 迁移。
 - 交付物：多阶段 `Dockerfile`、本地 Nacos/Kong `compose/docker-compose.yml`、`.devcontainer`、`.env.example`、`.editorconfig`、GitHub Actions CI（Maven 门禁 + compose 校验 + 镜像构建）、Dependabot。
+- 完整真实容器 E2E 测试（`-Pit` profile）：真实 PostgreSQL + Kong 3.9.2/3.0.1 + Nacos 2.5.5/3.3.1(鉴权)，覆盖设计第 14 节场景 1–17、两套通道(轮询与 gRPC 推送)、故障隔离恢复、数据面流量与组件重启恢复。
 - 文档：`README.md`、`docs/api.md`、`docs/openapi.yaml`、`CONTRIBUTING.md`、`SECURITY.md`、`CHANGELOG.md`。
 
 ### Changed
