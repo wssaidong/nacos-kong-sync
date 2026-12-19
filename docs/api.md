@@ -1,6 +1,8 @@
 # 管理 API
 
-所有业务接口（包括 `/actuator/prometheus`）要求请求头 `X-API-Key: <NKS_API_KEY>`；`/actuator/health` 公开。未配置 `NKS_API_KEY` 时，除健康检查外一律 `401`。
+所有业务接口（包括 `/actuator/prometheus`）要求请求头 `X-API-Key: <NKS_API_KEY>`；`/actuator/health` 与 Web 控制台静态资源（`/`、`/index.html`、`/favicon.svg`、`/assets/app.js`、`/assets/api.js`、`/assets/ui.js`、`/assets/styles.css`）公开。未配置 `NKS_API_KEY` 时，除健康检查与静态资源外一律 `401`。
+
+浏览器访问 `/` 会打开内置 Web 控制台（详见 README），页面输入 API Key 后所有 `/api/v1/*` 请求都会自动附带 `X-API-Key`。
 
 统一返回外壳：
 

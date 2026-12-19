@@ -17,6 +17,7 @@
 - 交付物：多阶段 `Dockerfile`、本地 Nacos/Kong `compose/docker-compose.yml`、`.devcontainer`、`.env.example`、`.editorconfig`、GitHub Actions CI（Maven 门禁 + compose 校验 + 镜像构建）、Dependabot。
 - 完整真实容器 E2E 测试（`-Pit` profile）：真实 PostgreSQL + Kong 3.9.2/3.0.1 + Nacos 2.5.5/3.3.1(鉴权)，覆盖设计第 14 节场景 1–17、两套通道(轮询与 gRPC 推送)、故障隔离恢复、数据面流量与组件重启恢复。
 - 文档：`README.md`、`docs/api.md`、`docs/openapi.yaml`、`CONTRIBUTING.md`、`SECURITY.md`、`CHANGELOG.md`。
+- Web 控制台：Spring Boot 直接托管原生 HTML/CSS/ES Module 管理界面（Kong 集群、Nacos 注册中心与 VPort、订阅、状态与期望/实际 Targets、手动同步、API Key 解锁/锁定、响应式/移动端布局），静态资源不含密钥且 API 仍由 `X-API-Key` 保护；补充 `ConsoleWebTest` 与 `ApiKeyFilterTest` 覆盖。
 - 文档：补充 Mermaid 架构图（`README.md`、`docs/architecture.md`、`docs/higress-nacos-parity.md`），覆盖总体架构、模块依赖、对账流程、时序图、部署拓扑、SQLite ER 图与自动发现流程。
 
 ### Added (Higress Nacos parity)

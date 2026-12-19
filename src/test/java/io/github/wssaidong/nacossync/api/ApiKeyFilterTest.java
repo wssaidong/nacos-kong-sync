@@ -58,6 +58,25 @@ class ApiKeyFilterTest {
         assertThat(passed).isFalse();
     }
 
+    @Test
+    void consoleShellAndAssetsArePublicButApisStayProtected() throws ServletException, IOException {
+        ApiKeyFilter filter = new ApiKeyFilter("");
+        for (String path : new String[] {"/", "/index.html", "/favicon.svg", "/assets/app.js", "/assets/styles.css"}) {
+            MockHttpServletRequest request = request(path, null);
+            AtomicBoolean passed = new AtomicBoolean(false);
+            filter.doFilter(request, response, (req, res) -> passed.set(true));
+            assertThat(passed).as(path).isTrue();
+        }
+        for (String path :
+                new String[] {"/api/v1/kong-clusters", "/actuator/prometheus", "/assets", "/assets/missing.js"}) {
+            MockHttpServletRequest request = request(path, null);
+            AtomicBoolean passed = new AtomicBoolean(false);
+            filter.doFilter(request, response, (req, res) -> passed.set(true));
+            assertThat(passed).as(path).isFalse();
+            assertThat(response.getStatus()).isEqualTo(401);
+        }
+    }
+
     private MockHttpServletRequest request(String path, String key) {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", path);
         if (key != null) {

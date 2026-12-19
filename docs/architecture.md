@@ -1,17 +1,19 @@
 # 架构图（Mermaid）
 
-本文档用 Mermaid 补充系统的总体架构、模块依赖、对账流程、关键时序、部署拓扑、SQLite 数据模型与 Higress 风格自动发现流程。图中内容与当前实现一致（含 `services: "*"` 自动发现、VPort、`register-resource=mcp-bridge` 过滤、推送/轮询双通道）。
+本文档用 Mermaid 补充系统的总体架构、模块依赖、对账流程、关键时序、部署拓扑、SQLite 数据模型与 Higress 风格自动发现流程。图中内容与当前实现一致（含 Web 控制台、`services: "*"` 自动发现、VPort、`register-resource=mcp-bridge` 过滤、推送/轮询双通道）。
 
 ## 1. 系统上下文与总体架构
 
 ```mermaid
 flowchart LR
-  Admin["运维 / 管理端<br/>curl · CI · 控制台"]
+  Admin["运维 / 管理端<br/>curl · CI"]
+  Browser["浏览器<br/>Web 控制台"]
   Prom["Prometheus"]
 
   subgraph NKS["nacos-kong-sync（单进程，Java 21 + Spring Boot 4）"]
     direction TB
     Api["api/<br/>REST 控制器 · X-API-Key 过滤 · 参数校验<br/>统一响应/错误码 · 审计日志"]
+    Console["static/<br/>Web 控制台（index.html · assets/*）<br/>原生 HTML/CSS/ES Module · 公开静态资源"]
     Manager["manager/<br/>SubscriptionManager<br/>启动错峰 · 配置变更只重载受影响订阅"]
     Engine["sync/<br/>SyncEngine（一条订阅一个）<br/>对账状态机 · 空宽限/退避/漂移/只读<br/>通配符服务发现 · 指标上报"]
     Store["store/<br/>Repository · SchemaMigrator<br/>WAL · 编号 SQL 迁移"]
@@ -27,6 +29,9 @@ flowchart LR
   Backend["业务后端实例"]
 
   Admin -->|"HTTP :8080 /api/v1/*"| Api
+  Browser -->|"GET / · /assets/*"| Console
+  Browser -->|"X-API-Key /api/v1/*"| Api
+  Console -.->|"调用同源 API"| Api
   Prom -->|"GET /actuator/prometheus"| Api
   Api --> Store
   Api --> Engine
@@ -40,7 +45,7 @@ flowchart LR
   Registry -->|"HTTP 现拉实例 / 服务列表"| Nacos
   Nacos -.->|"gRPC 推送: 某服务变了"| Registry
   Kong -->|"Admin API 写 upstream/target"| KongCluster
-  Admin -.->|"业务请求"| KongCluster
+  Browser -.->|"业务请求"| KongCluster
   KongCluster --> Backend
   Prom -->|"抓取指标"| Metrics
 ```
@@ -235,7 +240,7 @@ flowchart LR
     DataVol[("持久化数据卷<br/>SQLite nks.db + nacos-client 缓存")]
     Secret[("密钥管理 / NKS_SECRET_DIR<br/>Kong token · Nacos 密码文件")]
     PromServer["Prometheus"]
-    AdminNet["受控管理网络 / 跳板机"]
+    AdminNet["受控管理网络 / 跳板机<br/>浏览器 Web 控制台"]
   end
 
   subgraph Backends["外部依赖"]
@@ -251,7 +256,7 @@ flowchart LR
   CI -.-> Dockerfile
   App --> DataVol
   App --> Secret
-  AdminNet -->|"X-API-Key :8080/api/v1/*"| App
+  AdminNet -->|"公开静态页面 + X-API-Key :8080/api/v1/*"| App
   PromServer -->|"抓取 /actuator/prometheus"| App
   App -->|"HTTP 拉取 / gRPC 订阅"| NacosA
   App -->|"HTTP 拉取 / gRPC 订阅"| NacosB

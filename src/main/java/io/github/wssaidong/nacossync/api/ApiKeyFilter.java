@@ -8,6 +8,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -24,6 +25,14 @@ public class ApiKeyFilter extends OncePerRequestFilter {
 
     static final String API_KEY_HEADER = "X-API-Key";
     private static final String HEALTH_PREFIX = "/actuator/health";
+    private static final Set<String> PUBLIC_CONSOLE_PATHS = Set.of(
+            "/",
+            "/index.html",
+            "/favicon.svg",
+            "/assets/styles.css",
+            "/assets/api.js",
+            "/assets/ui.js",
+            "/assets/app.js");
     private static final byte[] UNAUTHORIZED_BODY = String.format(
                     "{\"success\":false,\"code\":%d,\"message\":\"missing or invalid API key\",\"data\":null}",
                     HttpStatus.UNAUTHORIZED.value())
@@ -49,7 +58,9 @@ public class ApiKeyFilter extends OncePerRequestFilter {
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = request.getRequestURI();
-        return path.equals(HEALTH_PREFIX) || path.startsWith(HEALTH_PREFIX + "/");
+        return path.equals(HEALTH_PREFIX)
+                || path.startsWith(HEALTH_PREFIX + "/")
+                || PUBLIC_CONSOLE_PATHS.contains(path);
     }
 
     @Override
