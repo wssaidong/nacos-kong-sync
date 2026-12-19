@@ -63,3 +63,20 @@ Higress 会按配置的 namespace + groups 分页调用 Nacos 服务列表接口
 - 不包含 Nacos MCP Registry（配置/工具发现、MCP Server 导出）与 console 标签选择器；本组件只维护 Kong Upstream/Targets。
 - 通配符订阅的冲突检测以 Kong upstream 标签守卫为主；显式订阅与通配符使用相同默认 upstream 命名时，Kong 已有 upstream 归属会阻止误写。
 - 空结果保护仍遵循本组件设计：5 秒复查 + `empty_grace_sec`（300/0/-1），不采用 Higress 的 `updateCacheWhenEmpty` 立即删除语义。
+
+## 5. 自动发现处理流程（Mermaid）
+
+```mermaid
+flowchart LR
+  A["发现周期到"] --> B["分页拉取 Nacos 服务列表<br/>v1/v2/v3 接口"]
+  B --> C["过滤: 跳过空名与 consumers:*"]
+  C --> D["新服务: 创建 runtime + upstream 默认命名"]
+  D --> E{"transport"}
+  E -->|push| F["watch 服务推送事件"]
+  E -->|poll| G["poll 周期触发对账"]
+  F --> H["SyncEngine 对账"]
+  G --> H
+  C --> I["服务消失: 触发空结果对账"]
+  I --> J["5s 复查 + empty_grace_sec → drained"]
+  J --> K["unwatch + 移除 runtime"]
+```

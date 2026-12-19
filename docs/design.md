@@ -126,6 +126,8 @@ nacos-kong-sync 内部(Spring Boot)
 
 **部署视图**:一个进程 + 一个数据卷(放 SQLite 文件和 SDK 缓存目录)。第一批单副本。
 
+> 实现后的 Mermaid 架构图(总体架构、模块依赖、对账流程、管理面/故障隔离时序、Higress 自动发现流程、部署拓扑、SQLite ER 图)见 [architecture.md](architecture.md)。
+
 ## 5. 技术选型
 
 | 用途 | 选择 | 说明 |

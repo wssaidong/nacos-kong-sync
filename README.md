@@ -14,6 +14,34 @@
 - 可观测性：统一状态接口 + `/actuator/health` + `/actuator/prometheus` 指标；结构化 JSON 日志（默认 ECS，可切换）。
 - 组件挂了不影响流量：Kong 保留最后一刻的 targets。
 
+## 架构
+
+```mermaid
+flowchart LR
+  Admin["管理端 / 运维"] -->|"X-API-Key"| Api["管理 API<br/>api/"]
+  Prom["Prometheus"] -->|"抓取指标"| Act["Actuator<br/>/actuator/health · /prometheus"]
+
+  subgraph NKS["nacos-kong-sync"]
+    Api --> Store["store/<br/>SQLite WAL + 迁移"]
+    Api --> Mgr["manager/<br/>SubscriptionManager"]
+    Mgr --> Eng["sync/<br/>SyncEngine 对账状态机"]
+    Eng --> Reg["registry/<br/>Nacos HTTP 拉取 + gRPC 通知"]
+    Eng --> KongClient["kong/<br/>KongAdminClient"]
+    Eng --> Metrics["metrics/<br/>Micrometer"]
+    Api --> Act
+  end
+
+  Store --> DB[("SQLite nks.db")]
+  Reg --> Nacos["Nacos 1.x / 2.x / 3.x"]
+  KongClient --> Kong["Kong 3.x Admin API"]
+  KongClient --> KongData["Kong Proxy / 数据面"]
+  KongData --> Backend["业务后端实例"]
+  Secret["NKS_SECRET_DIR / 环境变量"] -.-> Reg
+  Secret -.-> KongClient
+```
+
+完整的总体架构、模块依赖、对账流程、管理面/故障隔离时序、Higress 自动发现流程、部署拓扑与 SQLite ER 图见 [docs/architecture.md](docs/architecture.md)。
+
 ## 技术栈
 
 Java 21 · Spring Boot 4.2 · Maven 3.9（Wrapper）· SQLite（spring-jdbc）· Micrometer · JUnit 5 · MockWebServer · Testcontainers 依赖 · Spotless + Checkstyle + JaCoCo
@@ -96,6 +124,7 @@ curl -sS -H 'X-API-Key: dev-key' http://127.0.0.1:8080/api/v1/subscriptions/demo
 - 实测/证据：[docs/evidence/](docs/evidence/)、[probes/](probes/)
 - 管理 API：[docs/api.md](docs/api.md)、[docs/openapi.yaml](docs/openapi.yaml)
 - Higress Nacos 能力对照：[docs/higress-nacos-parity.md](docs/higress-nacos-parity.md)
+- 架构图（Mermaid）：[docs/architecture.md](docs/architecture.md)
 - 贡献指南：[CONTRIBUTING.md](CONTRIBUTING.md)
 - 安全策略：[SECURITY.md](SECURITY.md)
 - 变更记录：[CHANGELOG.md](CHANGELOG.md)
