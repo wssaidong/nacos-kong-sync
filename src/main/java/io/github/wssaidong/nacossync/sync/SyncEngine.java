@@ -10,12 +10,16 @@ import io.github.wssaidong.nacossync.kong.KongConflictException;
 import io.github.wssaidong.nacossync.kong.KongCredentialsMissingException;
 import io.github.wssaidong.nacossync.kong.KongNotFoundException;
 import io.github.wssaidong.nacossync.metrics.SyncMetrics;
+import io.github.wssaidong.nacossync.naming.UpstreamNaming;
 import io.github.wssaidong.nacossync.registry.NacosCredentialsMissingException;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -50,10 +54,13 @@ public class SyncEngine implements AutoCloseable {
     private final LongSupplier nanoClock;
     private final ScheduledExecutorService scheduler;
     private final ExecutorService workers;
-    private final Map<String, ServiceRuntime> runtimes = new LinkedHashMap<>();
+    private final Map<String, ServiceRuntime> runtimes = new ConcurrentHashMap<>();
+    private final Set<String> discoveredServices = ConcurrentHashMap.newKeySet();
+    private final Set<String> retiredServices = ConcurrentHashMap.newKeySet();
     private final Map<String, ScheduledFuture<?>> pending = new ConcurrentHashMap<>();
     private final AtomicBoolean started = new AtomicBoolean();
     private final AtomicBoolean closed = new AtomicBoolean();
+    private volatile boolean discoveryCompleted;
 
     public SyncEngine(
             Subscription subscription,
@@ -67,7 +74,7 @@ public class SyncEngine implements AutoCloseable {
         this.subscription = subscription;
         this.registry = registry;
         this.cluster = cluster;
-        this.upstreams = Map.copyOf(upstreams);
+        this.upstreams = new ConcurrentHashMap<>(upstreams);
         this.source = source;
         this.gateway = gateway;
         this.metrics = metrics;
@@ -85,6 +92,10 @@ public class SyncEngine implements AutoCloseable {
         if (!started.compareAndSet(false, true) || closed.get()) {
             return;
         }
+        if (subscription.discoverAll()) {
+            startDiscovery(initialDelayMs);
+            return;
+        }
         for (String service : runtimes.keySet()) {
             trigger(service, initialDelayMs + DEBOUNCE_MS);
         }
@@ -97,6 +108,119 @@ public class SyncEngine implements AutoCloseable {
             }
             scheduler.scheduleAtFixedRate(
                     () -> triggerAll(DEBOUNCE_MS), PERIODIC_RECONCILE_MS, PERIODIC_RECONCILE_MS, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    private void startDiscovery(long initialDelayMs) {
+        long periodMs = Math.max(1, registry.pollIntervalSec()) * 1000L;
+        scheduler.schedule(this::discoverServicesSafely, Math.max(0, initialDelayMs), TimeUnit.MILLISECONDS);
+        if ("poll".equals(registry.effectiveTransport())) {
+            scheduler.scheduleAtFixedRate(
+                    () -> {
+                        discoverServicesSafely();
+                        triggerAll(0);
+                    },
+                    periodMs,
+                    periodMs,
+                    TimeUnit.MILLISECONDS);
+        } else {
+            scheduler.scheduleAtFixedRate(this::discoverServicesSafely, periodMs, periodMs, TimeUnit.MILLISECONDS);
+            scheduler.scheduleAtFixedRate(
+                    () -> triggerAll(DEBOUNCE_MS), PERIODIC_RECONCILE_MS, PERIODIC_RECONCILE_MS, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    @SuppressWarnings("IllegalCatch")
+    private void discoverServicesSafely() {
+        if (closed.get()) {
+            return;
+        }
+        try {
+            discoverServices();
+        } catch (RuntimeException e) {
+            LOGGER.warn("discover services for subscription [{}] failed: {}", subscription.name(), e.getMessage());
+        }
+    }
+
+    private void discoverServices() {
+        Set<String> active = new LinkedHashSet<>();
+        for (String service : source.listServices()) {
+            if (DiscoveryFilters.shouldDiscover(service)) {
+                active.add(service);
+            }
+        }
+        for (String service : active) {
+            if (!runtimes.containsKey(service)) {
+                addDiscoveredService(service);
+            } else if (retiredServices.remove(service)) {
+                trigger(service, 0);
+            }
+            discoveredServices.add(service);
+        }
+        for (String service : new ArrayList<>(discoveredServices)) {
+            if (!active.contains(service)) {
+                discoveredServices.remove(service);
+                retiredServices.add(service);
+                LOGGER.info("service [{}] disappeared from Nacos, draining targets if any", service);
+                trigger(service, 0);
+            }
+        }
+        for (String service : new ArrayList<>(retiredServices)) {
+            removeIfDrained(service);
+        }
+        discoveryCompleted = true;
+    }
+
+    @SuppressWarnings("IllegalCatch")
+    private void addDiscoveredService(String service) {
+        String upstream =
+                UpstreamNaming.derive(registry.name(), subscription.namespace(), subscription.group(), service);
+        synchronized (upstreams) {
+            if (upstreams.containsValue(upstream)) {
+                LOGGER.warn(
+                        "discovered service [{}] maps to upstream [{}] already used in subscription [{}], skipping",
+                        service,
+                        upstream,
+                        subscription.name());
+                return;
+            }
+            upstreams.put(service, upstream);
+            runtimes.put(service, new ServiceRuntime(service, upstream));
+        }
+        if ("push".equals(registry.effectiveTransport())) {
+            try {
+                source.watch(service, changed -> trigger(changed, DEBOUNCE_MS));
+            } catch (RuntimeException e) {
+                LOGGER.warn("watch discovered service [{}] failed: {}", service, e.getMessage());
+            }
+        }
+        trigger(service, 0);
+        LOGGER.info("discovered Nacos service [{}] as upstream [{}]", service, upstream);
+    }
+
+    @SuppressWarnings("IllegalCatch")
+    private void removeIfDrained(String service) {
+        ServiceRuntime runtime = runtimes.get(service);
+        if (runtime == null) {
+            retiredServices.remove(service);
+            return;
+        }
+        runtime.lock.lock();
+        try {
+            if (runtime.state != ServiceState.DRAINED) {
+                return;
+            }
+            runtimes.remove(service);
+            synchronized (upstreams) {
+                upstreams.remove(service);
+            }
+            source.unwatch(service);
+            retiredServices.remove(service);
+            LOGGER.info("removed disappeared service [{}] from subscription [{}]", service, subscription.name());
+        } catch (RuntimeException e) {
+            LOGGER.warn("unwatch disappeared service [{}] failed: {}", service, e.getMessage());
+        } finally {
+            runtime.lock.unlock();
         }
     }
 
@@ -140,12 +264,24 @@ public class SyncEngine implements AutoCloseable {
         }
     }
 
+    void discoverNow() {
+        discoverServicesSafely();
+    }
+
     public SubscriptionStatus status() {
         List<ServiceStatus> services = new ArrayList<>();
-        for (ServiceRuntime runtime : runtimes.values()) {
+        List<ServiceRuntime> ordered = new ArrayList<>(runtimes.values());
+        ordered.sort(Comparator.comparing(runtime -> runtime.service));
+        for (ServiceRuntime runtime : ordered) {
             services.add(runtime.snapshot());
         }
         return new SubscriptionStatus(subscription.name(), overallState(services), services);
+    }
+
+    public List<String> knownServices() {
+        List<String> names = new ArrayList<>(runtimes.keySet());
+        names.sort(String::compareTo);
+        return names;
     }
 
     private ScheduledFuture<?> scheduleReconcile(String service, long delayMs) {
@@ -193,7 +329,7 @@ public class SyncEngine implements AutoCloseable {
 
     private void reconcileLocked(ServiceRuntime runtime, long now) {
         List<Instance> raw = source.listInstances(runtime.service);
-        Desired desired = computeDesired(raw);
+        Desired desired = computeDesired(raw, runtime.service, runtime.upstream);
         runtime.desired = desired.targets();
         if (desired.weights().isEmpty()) {
             handleEmpty(runtime, desired.reason(), now);
@@ -455,8 +591,11 @@ public class SyncEngine implements AutoCloseable {
         return services;
     }
 
-    private static String overallState(List<ServiceStatus> services) {
+    private String overallState(List<ServiceStatus> services) {
         if (services.isEmpty()) {
+            if (subscription.discoverAll() && discoveryCompleted) {
+                return "synced";
+            }
             return "pending";
         }
         String worst = "synced";
@@ -497,22 +636,29 @@ public class SyncEngine implements AutoCloseable {
         return count;
     }
 
-    private Desired computeDesired(List<Instance> raw) {
+    private Desired computeDesired(List<Instance> raw, String service, String upstream) {
         Map<String, Integer> weights = new LinkedHashMap<>();
+        int vportPort = registry.vport().resolvePort(service, upstream);
         boolean anyHealthy = false;
+        boolean anyCandidate = false;
         for (Instance instance : raw) {
+            if (DiscoveryFilters.isMcpBridgeResource(instance)) {
+                continue;
+            }
+            anyCandidate = true;
             if (!instance.healthy()) {
                 continue;
             }
             anyHealthy = true;
+            int port = vportPort > 0 ? vportPort : instance.port();
             if (!instance.enabled()
                     || instance.weight() <= 0
-                    || instance.port() <= 0
+                    || port <= 0
                     || instance.ip() == null
                     || instance.ip().isBlank()) {
                 continue;
             }
-            String address = TargetAddresses.of(instance.ip(), instance.port());
+            String address = TargetAddresses.of(instance.ip(), port);
             int weight = kongWeight(instance.weight());
             weights.merge(address, weight, Math::max);
         }
@@ -521,7 +667,16 @@ public class SyncEngine implements AutoCloseable {
             weights.forEach((target, weight) -> targets.add(new DesiredTarget(target, weight)));
             return new Desired(weights, targets, null);
         }
-        String reason = raw.isEmpty() ? "no_instances" : (anyHealthy ? "all_disabled" : "all_unhealthy");
+        String reason;
+        if (raw.isEmpty()) {
+            reason = "no_instances";
+        } else if (!anyCandidate) {
+            reason = "all_filtered";
+        } else if (!anyHealthy) {
+            reason = "all_unhealthy";
+        } else {
+            reason = "all_disabled";
+        }
         return new Desired(weights, List.of(), reason);
     }
 

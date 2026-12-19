@@ -270,6 +270,9 @@ final class TestBackends {
                 }
                 return json(200, Map.of("hosts", instanceList()));
             }
+            if (pathOnly.equals("/nacos/v1/ns/service/list")) {
+                return json(200, Map.of("count", 0, "doms", List.of()));
+            }
             if (pathOnly.equals("/nacos/v1/auth/users/login") && method.equals("POST")) {
                 if (loginStatus != 200) {
                     return new MockResponse().setResponseCode(loginStatus);

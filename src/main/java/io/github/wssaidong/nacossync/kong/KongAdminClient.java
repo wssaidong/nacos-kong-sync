@@ -73,8 +73,13 @@ public class KongAdminClient implements KongGateway {
 
     @Override
     public void ensureUpstream(String name, UpstreamConfig config, String subscriptionName) {
-        if (findUpstream(name).isPresent()) {
-            return;
+        Optional<UpstreamInfo> existing = findUpstream(name);
+        if (existing.isPresent()) {
+            if (existing.get().tags().contains("nacos-sync:" + subscriptionName)) {
+                return;
+            }
+            throw new KongConflictException(
+                    "upstream [" + name + "] exists but is not managed by subscription [" + subscriptionName + "]");
         }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("name", name);

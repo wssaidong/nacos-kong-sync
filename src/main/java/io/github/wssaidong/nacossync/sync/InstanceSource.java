@@ -14,6 +14,18 @@ public interface InstanceSource extends AutoCloseable {
 
     List<Instance> listInstances(String service);
 
+    /**
+     * 拉取当前注册中心里可选的服务名列表(通配符订阅/Higress 风格自动发现用)。
+     */
+    default List<String> listServices() {
+        throw new UnsupportedOperationException("service discovery is not supported by this source");
+    }
+
+    /**
+     * 取消某个服务的通知监听(通配符订阅发现服务消失时调用)。
+     */
+    default void unwatch(String service) {}
+
     @Override
     void close();
 }

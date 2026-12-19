@@ -2,6 +2,7 @@ package io.github.wssaidong.nacossync.store;
 
 import io.github.wssaidong.nacossync.domain.Registry;
 import io.github.wssaidong.nacossync.domain.RegistryTransport;
+import io.github.wssaidong.nacossync.domain.Vport;
 import io.github.wssaidong.nacossync.json.JsonCodec;
 import java.util.List;
 import java.util.Locale;
@@ -72,10 +73,14 @@ public class RegistryRepository {
     }
 
     private static String optionsJson(Registry registry) {
-        return JsonCodec.write(Map.of(
-                "context_path", registry.contextPath(),
-                "timeout_sec", registry.timeoutSec(),
-                "tls_insecure_skip_verify", registry.tlsInsecureSkipVerify()));
+        Map<String, Object> options = new java.util.LinkedHashMap<>();
+        options.put("context_path", registry.contextPath());
+        options.put("timeout_sec", registry.timeoutSec());
+        options.put("tls_insecure_skip_verify", registry.tlsInsecureSkipVerify());
+        if (registry.vport().isConfigured()) {
+            options.put("vport", registry.vport());
+        }
+        return JsonCodec.write(options);
     }
 
     private static Registry mapRow(java.sql.ResultSet rs) throws java.sql.SQLException {
@@ -91,7 +96,8 @@ public class RegistryRepository {
                 rs.getString("secret_env"),
                 options.contextPathOrDefault(),
                 options.timeoutSecOrDefault(),
-                options.tlsInsecure());
+                options.tlsInsecure(),
+                options.vportOrDefault());
     }
 
     private record Options(
@@ -102,7 +108,10 @@ public class RegistryRepository {
             Integer timeoutSec,
 
             @com.fasterxml.jackson.annotation.JsonProperty("tls_insecure_skip_verify")
-            Boolean tlsInsecureSkipVerify) {
+            Boolean tlsInsecureSkipVerify,
+
+            @com.fasterxml.jackson.annotation.JsonProperty("vport")
+            Vport vport) {
 
         String contextPathOrDefault() {
             return contextPath == null || contextPath.isBlank() ? "/nacos" : contextPath;
@@ -114,6 +123,10 @@ public class RegistryRepository {
 
         boolean tlsInsecure() {
             return Boolean.TRUE.equals(tlsInsecureSkipVerify);
+        }
+
+        Vport vportOrDefault() {
+            return vport == null ? Vport.NONE : vport;
         }
     }
 }

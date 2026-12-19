@@ -81,6 +81,19 @@ final class E2ESession {
             String username,
             String secretEnv)
             throws Exception {
+        return createRegistry(name, address, version, transport, pollIntervalSec, username, secretEnv, null);
+    }
+
+    ApiResult createRegistry(
+            String name,
+            String address,
+            String version,
+            String transport,
+            int pollIntervalSec,
+            String username,
+            String secretEnv,
+            Map<String, Object> vport)
+            throws Exception {
         registries.add(name);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("name", name);
@@ -93,6 +106,9 @@ final class E2ESession {
         if (username != null) {
             body.put("username", username);
             body.put("secret_env", secretEnv);
+        }
+        if (vport != null) {
+            body.put("vport", vport);
         }
         return expectCreated("create registry " + name, api.post("/api/v1/registries", body));
     }

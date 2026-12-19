@@ -7,6 +7,7 @@
 - 只写 Upstream 和 Targets，Service、Route 仍由原流程管理。
 - Kong：第一批支持 3.x（登记时探测版本，非 3.x 拒绝并返回 422），实例下线用 `DELETE`。
 - Nacos：1.x、2.x、3.x 同时接入。2.x/3.x 默认用官方 Java 客户端接收「变了」的信号，实例列表每次用 HTTP 现拉；1.x 只有 HTTP 轮询；也可显式指定 `transport=poll`。
+- 参考 Higress Nacos 服务注册能力：支持 `services: "*"` 通配符自动发现（分页服务列表、过滤 `consumers:`、动态增删服务、Nacos 3.x admin 服务列表）、注册中心级 `vport` 虚拟端口（默认 + 按服务/upstream 覆盖）、实例 metadata 过滤（忽略 `register-resource=mcp-bridge` 的 MCP 资源）；详见 [docs/higress-nacos-parity.md](docs/higress-nacos-parity.md)。
 - 管理 API：Kong 集群、Nacos 注册中心、订阅的增删改查，状态查询，手动触发对账；`X-API-Key` 鉴权。
 - 存储：SQLite（WAL）+ 编号 SQL 迁移脚本，配置都在一个文件里，备份即恢复。
 - 可靠性：拉不到 Nacos/Kong 时不动 Kong；空结果先 5 秒复查，再按 `empty_grace_sec`（默认 300 秒，0 立即摘，-1 永不摘）摘除；失败按 1/2/4/8/16/30 秒退避；Kong 401/403 停写 60 秒；同一服务连续 5 轮写入记漂移告警。
@@ -94,6 +95,7 @@ curl -sS -H 'X-API-Key: dev-key' http://127.0.0.1:8080/api/v1/subscriptions/demo
 - 源码核对事实：[docs/verified-facts.md](docs/verified-facts.md)
 - 实测/证据：[docs/evidence/](docs/evidence/)、[probes/](probes/)
 - 管理 API：[docs/api.md](docs/api.md)、[docs/openapi.yaml](docs/openapi.yaml)
+- Higress Nacos 能力对照：[docs/higress-nacos-parity.md](docs/higress-nacos-parity.md)
 - 贡献指南：[CONTRIBUTING.md](CONTRIBUTING.md)
 - 安全策略：[SECURITY.md](SECURITY.md)
 - 变更记录：[CHANGELOG.md](CHANGELOG.md)
@@ -108,7 +110,7 @@ curl -sS -H 'X-API-Key: dev-key' http://127.0.0.1:8080/api/v1/subscriptions/demo
 
 - 单元测试用假实现覆盖对账状态机、空宽限、退避、重试、冲突恢复、凭据缺失、只读等分支。
 - 管理 API 测试用 MockWebServer 模拟 Kong/Nacos，覆盖 CRUD、鉴权、错误码、归属冲突与端到端同步链路。
-- `-Pit` profile 用 Testcontainers 启动真实 PostgreSQL、Kong 3.9.2 / 3.0.1、Nacos 2.5.5 与 Nacos 3.3.1(开启鉴权),运行 `FullStackE2EIT` 与 `RestartE2EIT`:覆盖设计第 14 节端到端场景 1–17(多集群/多注册中心隔离、实例注册/注销/权重、冲突与接管、空宽限三档、全不健康与保护阈值、停用/删除保留 Kong 实体、Nacos/Kong 网络故障隔离与恢复、Kong 数据面真实流量、版本矩阵、Nacos 2.x/3.x 轮询与 gRPC 推送通道)以及组件重启后从 SQLite 恢复订阅并立即对账。
+- `-Pit` profile 用 Testcontainers 启动真实 PostgreSQL、Kong 3.9.2 / 3.0.1、Nacos 2.5.5 与 Nacos 3.3.1(开启鉴权),运行 `FullStackE2EIT`、`RestartE2EIT` 与 `HigressFeaturesE2EIT`:覆盖设计第 14 节端到端场景 1–17(多集群/多注册中心隔离、实例注册/注销/权重、冲突与接管、空宽限三档、全不健康与保护阈值、停用/删除保留 Kong 实体、Nacos/Kong 网络故障隔离与恢复、Kong 数据面真实流量、版本矩阵、Nacos 2.x/3.x 轮询与 gRPC 推送通道)、组件重启后从 SQLite 恢复订阅并立即对账,以及 Higress 风格能力(通配符自动发现、VPort 虚拟端口、`mcp-bridge` 资源过滤)。
 - `.devcontainer/devcontainer.json` 提供 Java 21 + Maven + Docker-in-Docker + GitHub CLI 开发环境。
 
 ### 项目结构

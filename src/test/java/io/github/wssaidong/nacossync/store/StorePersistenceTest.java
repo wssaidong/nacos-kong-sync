@@ -8,6 +8,7 @@ import io.github.wssaidong.nacossync.domain.RegistryTransport;
 import io.github.wssaidong.nacossync.domain.ServiceRef;
 import io.github.wssaidong.nacossync.domain.Subscription;
 import io.github.wssaidong.nacossync.domain.UpstreamConfig;
+import io.github.wssaidong.nacossync.domain.Vport;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -46,7 +47,7 @@ class StorePersistenceTest {
     @Test
     void migrationIsIdempotentAndUsesWal() {
         migrator.migrate();
-        assertThat(migrator.appliedFilenames()).containsExactly("V1__init.sql");
+        assertThat(migrator.appliedFilenames()).containsExactly("V1__init.sql", "V2__add_discover_all.sql");
         String mode = jdbc.queryForObject("PRAGMA journal_mode", String.class);
         assertThat(mode).isEqualToIgnoringCase("wal");
     }
@@ -84,7 +85,8 @@ class StorePersistenceTest {
                 "NACOS_PASSWORD",
                 "/custom",
                 8,
-                true);
+                true,
+                new Vport(8080, Map.of("demo-svc", 9090)));
         registries.insert(registry);
 
         Registry loaded = registries.findByName("nacos-a").orElseThrow();
@@ -98,12 +100,16 @@ class StorePersistenceTest {
         assertThat(loaded.contextPath()).isEqualTo("/custom");
         assertThat(loaded.timeoutSec()).isEqualTo(8);
         assertThat(loaded.tlsInsecureSkipVerify()).isTrue();
+        assertThat(loaded.vport().defaultPort()).isEqualTo(8080);
+        assertThat(loaded.vport().services()).containsEntry("demo-svc", 9090);
 
         Registry updated = new Registry(
                 "nacos-a", List.of("127.0.0.1:8848"), "1.x", RegistryTransport.AUTO, 10, null, null, null, 10, false);
         registries.update(updated);
         assertThat(registries.findByName("nacos-a").orElseThrow().effectiveTransport())
                 .isEqualTo("poll");
+        assertThat(registries.findByName("nacos-a").orElseThrow().vport().isConfigured())
+                .isFalse();
         assertThat(registries.findAll()).hasSize(1);
         assertThat(registries.exists("nacos-a")).isTrue();
         assertThat(registries.delete("nacos-a")).isTrue();
@@ -183,5 +189,26 @@ class StorePersistenceTest {
         assertThat(subscriptions.findByName("sub-a")).isEmpty();
         assertThat(subscriptions.findResolved("sub-a")).isEmpty();
         assertThat(subscriptions.delete("missing")).isFalse();
+    }
+
+    @Test
+    void wildcardSubscriptionRoundTrip() {
+        Subscription subscription = new Subscription(
+                "sub-wild",
+                "kong-a",
+                "nacos-a",
+                "public",
+                "DEFAULT_GROUP",
+                List.of(),
+                false,
+                UpstreamConfig.EMPTY,
+                300,
+                true,
+                true);
+        subscriptions.insert(subscription, Map.of());
+        Subscription loaded = subscriptions.findByName("sub-wild").orElseThrow();
+        assertThat(loaded.discoverAll()).isTrue();
+        assertThat(loaded.services()).isEmpty();
+        assertThat(subscriptions.findResolved("sub-wild")).isEmpty();
     }
 }

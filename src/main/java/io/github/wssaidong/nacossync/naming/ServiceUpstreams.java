@@ -15,6 +15,9 @@ public final class ServiceUpstreams {
 
     public static Map<String, String> resolve(Subscription subscription, String registryName) {
         Map<String, String> resolved = new LinkedHashMap<>();
+        if (subscription.discoverAll()) {
+            return resolved;
+        }
         for (ServiceRef ref : subscription.services()) {
             String upstream = ref.upstream() == null
                     ? UpstreamNaming.derive(registryName, subscription.namespace(), subscription.group(), ref.service())

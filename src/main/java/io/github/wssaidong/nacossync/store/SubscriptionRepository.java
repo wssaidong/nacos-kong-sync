@@ -78,7 +78,7 @@ public class SubscriptionRepository {
     @Transactional
     public void insert(Subscription subscription, Map<String, String> resolvedUpstreams) {
         jdbc.update(
-                "INSERT INTO subscriptions(name, kong_cluster, registry, namespace, group_name, services, adopt_existing, upstream_config, empty_grace_sec, enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO subscriptions(name, kong_cluster, registry, namespace, group_name, services, adopt_existing, upstream_config, empty_grace_sec, enabled, discover_all) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 subscription.name(),
                 subscription.kongCluster(),
                 subscription.registry(),
@@ -88,20 +88,22 @@ public class SubscriptionRepository {
                 subscription.adoptExisting() ? 1 : 0,
                 JsonCodec.write(subscription.upstreamConfig()),
                 subscription.emptyGraceSec(),
-                subscription.enabled() ? 1 : 0);
+                subscription.enabled() ? 1 : 0,
+                subscription.discoverAll() ? 1 : 0);
         replaceResolvedServices(subscription, resolvedUpstreams);
     }
 
     @Transactional
     public void update(Subscription subscription, Map<String, String> resolvedUpstreams) {
         jdbc.update(
-                "UPDATE subscriptions SET group_name = ?, services = ?, adopt_existing = ?, upstream_config = ?, empty_grace_sec = ?, enabled = ?, updated_at = datetime('now') WHERE name = ?",
+                "UPDATE subscriptions SET group_name = ?, services = ?, adopt_existing = ?, upstream_config = ?, empty_grace_sec = ?, enabled = ?, discover_all = ?, updated_at = datetime('now') WHERE name = ?",
                 subscription.group(),
                 JsonCodec.write(subscription.services()),
                 subscription.adoptExisting() ? 1 : 0,
                 JsonCodec.write(subscription.upstreamConfig()),
                 subscription.emptyGraceSec(),
                 subscription.enabled() ? 1 : 0,
+                subscription.discoverAll() ? 1 : 0,
                 subscription.name());
         replaceResolvedServices(subscription, resolvedUpstreams);
     }
@@ -158,6 +160,7 @@ public class SubscriptionRepository {
                 rs.getInt("adopt_existing") == 1,
                 upstreamConfig == null ? UpstreamConfig.EMPTY : upstreamConfig,
                 rs.getInt("empty_grace_sec"),
-                rs.getInt("enabled") == 1);
+                rs.getInt("enabled") == 1,
+                rs.getInt("discover_all") == 1);
     }
 }

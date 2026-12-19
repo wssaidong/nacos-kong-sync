@@ -2,7 +2,9 @@ package io.github.wssaidong.nacossync.registry;
 
 import io.github.wssaidong.nacossync.domain.Instance;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -63,6 +65,21 @@ final class NacosInstanceParser {
                 node.path("port").asInt(),
                 weight,
                 node.path("healthy").asBoolean(true),
-                node.path("enabled").asBoolean(true));
+                node.path("enabled").asBoolean(true),
+                metadata(node));
+    }
+
+    private static Map<String, String> metadata(JsonNode node) {
+        JsonNode metadata = node.path("metadata");
+        if (!metadata.isObject()) {
+            return Map.of();
+        }
+        Map<String, String> result = new LinkedHashMap<>();
+        for (Map.Entry<String, JsonNode> entry : metadata.properties()) {
+            if (entry.getValue().isValueNode()) {
+                result.put(entry.getKey(), entry.getValue().asText());
+            }
+        }
+        return result;
     }
 }

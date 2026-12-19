@@ -5,7 +5,9 @@ import io.github.wssaidong.nacossync.domain.Registry;
 import io.github.wssaidong.nacossync.domain.ServiceRef;
 import io.github.wssaidong.nacossync.domain.Subscription;
 import io.github.wssaidong.nacossync.domain.UpstreamConfig;
+import io.github.wssaidong.nacossync.domain.Vport;
 import io.github.wssaidong.nacossync.sync.SubscriptionStatus;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import tools.jackson.databind.JsonNode;
@@ -51,7 +53,8 @@ public final class ApiModels {
             String contextPath,
             Integer timeoutSec,
             Boolean tlsInsecureSkipVerify,
-            Options options) {
+            Options options,
+            VportView vport) {
 
         String effectiveContextPath() {
             return contextPath != null ? contextPath : (options == null ? null : options.contextPath());
@@ -92,6 +95,19 @@ public final class ApiModels {
             UpstreamConfigView upstreamConfig,
             Integer emptyGraceSec,
             Boolean enabled) {
+
+        public boolean isWildcard() {
+            if (services == null || services.isNull()) {
+                return false;
+            }
+            if (services.isString()) {
+                return "*".equals(services.asText("").trim());
+            }
+            return services.isArray()
+                    && services.size() == 1
+                    && services.get(0).isString()
+                    && "*".equals(services.get(0).asText("").trim());
+        }
 
         public List<ServiceRef> parseServices() {
             if (services == null || services.isNull()) {
@@ -165,7 +181,8 @@ public final class ApiModels {
             String secretEnv,
             String contextPath,
             int timeoutSec,
-            boolean tlsInsecureSkipVerify) {
+            boolean tlsInsecureSkipVerify,
+            VportView vport) {
 
         public static RegistryView from(Registry registry) {
             return new RegistryView(
@@ -179,7 +196,8 @@ public final class ApiModels {
                     registry.secretEnv(),
                     registry.contextPath(),
                     registry.timeoutSec(),
-                    registry.tlsInsecureSkipVerify());
+                    registry.tlsInsecureSkipVerify(),
+                    VportView.from(registry.vport()));
         }
     }
 
@@ -195,7 +213,8 @@ public final class ApiModels {
             boolean adoptExisting,
             UpstreamConfig upstreamConfig,
             int emptyGraceSec,
-            boolean enabled) {
+            boolean enabled,
+            boolean discoverAll) {
 
         public static SubscriptionView from(Subscription subscription, Map<String, String> resolved) {
             List<ServiceRefView> services = new java.util.ArrayList<>();
@@ -212,7 +231,56 @@ public final class ApiModels {
                     subscription.adoptExisting(),
                     subscription.upstreamConfig(),
                     subscription.emptyGraceSec(),
-                    subscription.enabled());
+                    subscription.enabled(),
+                    subscription.discoverAll());
+        }
+    }
+
+    public record VportServiceView(String name, Integer value) {}
+
+    public record VportView(
+            @com.fasterxml.jackson.annotation.JsonProperty("default")
+            @com.fasterxml.jackson.annotation.JsonAlias("default_port")
+            Integer defaultPort,
+
+            List<VportServiceView> services) {
+
+        public Vport toDomain() {
+            int defaultPortValue = defaultPort == null ? 0 : defaultPort;
+            if (defaultPortValue != 0 && !Vport.isValidPort(defaultPortValue)) {
+                throw ApiException.badRequest("vport.default must be between 1 and 65535");
+            }
+            Map<String, Integer> servicePorts = new LinkedHashMap<>();
+            if (services != null) {
+                for (VportServiceView service : services) {
+                    if (service.name() == null || service.name().isBlank()) {
+                        throw ApiException.badRequest("vport.services[].name must not be blank");
+                    }
+                    if (service.value() == null || !Vport.isValidPort(service.value())) {
+                        throw ApiException.badRequest("vport.services[].value must be between 1 and 65535");
+                    }
+                    String name = service.name().trim();
+                    if (servicePorts.keySet().stream().anyMatch(existing -> existing.equalsIgnoreCase(name))) {
+                        throw ApiException.badRequest("vport.services contains duplicate name [" + name + "]");
+                    }
+                    servicePorts.put(name, service.value());
+                }
+            }
+            if (defaultPortValue == 0 && servicePorts.isEmpty()) {
+                return Vport.NONE;
+            }
+            return new Vport(defaultPortValue, servicePorts);
+        }
+
+        public static VportView from(Vport vport) {
+            if (vport == null || !vport.isConfigured()) {
+                return null;
+            }
+            List<VportServiceView> services = vport.services().entrySet().stream()
+                    .sorted(Map.Entry.comparingByKey())
+                    .map(entry -> new VportServiceView(entry.getKey(), entry.getValue()))
+                    .toList();
+            return new VportView(vport.defaultPort() > 0 ? vport.defaultPort() : null, services);
         }
     }
 

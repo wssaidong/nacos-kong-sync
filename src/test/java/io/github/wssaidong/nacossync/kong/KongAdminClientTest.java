@@ -94,8 +94,18 @@ class KongAdminClientTest {
 
     @Test
     void ensureUpstreamDoesNothingWhenItExists() throws Exception {
-        server.enqueue(new MockResponse().setBody("{\"id\":\"1\",\"name\":\"u\",\"tags\":[\"nacos-sync\"]}"));
+        server.enqueue(new MockResponse()
+                .setBody("{\"id\":\"1\",\"name\":\"u\",\"tags\":[\"nacos-sync\",\"nacos-sync:sub-a\"]}"));
         client().ensureUpstream("u", UpstreamConfig.EMPTY, "sub-a");
+        assertThat(server.getRequestCount()).isEqualTo(1);
+    }
+
+    @Test
+    void ensureUpstreamRejectsForeignUpstream() throws Exception {
+        server.enqueue(new MockResponse().setBody("{\"id\":\"1\",\"name\":\"u\",\"tags\":[\"manual\"]}"));
+        assertThatThrownBy(() -> client().ensureUpstream("u", UpstreamConfig.EMPTY, "sub-a"))
+                .isInstanceOf(KongConflictException.class)
+                .hasMessageContaining("not managed");
         assertThat(server.getRequestCount()).isEqualTo(1);
     }
 

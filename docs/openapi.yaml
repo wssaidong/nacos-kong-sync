@@ -442,6 +442,21 @@ components:
         tls_insecure_skip_verify: {type: boolean, default: false}
         options:
           $ref: '#/components/schemas/Options'
+        vport:
+          $ref: '#/components/schemas/Vport'
+    Vport:
+      type: object
+      description: Higress 风格虚拟端口覆盖:default 为默认端口,services 按服务/upstream 名覆盖(端口 1..65535)
+      properties:
+        default: {type: integer, minimum: 1, maximum: 65535}
+        services:
+          type: array
+          items:
+            type: object
+            required: [name, value]
+            properties:
+              name: {type: string}
+              value: {type: integer, minimum: 1, maximum: 65535}
     Registry:
       type: object
       properties:
@@ -458,6 +473,8 @@ components:
         context_path: {type: string}
         timeout_sec: {type: integer}
         tls_insecure_skip_verify: {type: boolean}
+        vport:
+          $ref: '#/components/schemas/Vport'
     RegistryEnvelope:
       allOf:
         - $ref: '#/components/schemas/Envelope'
@@ -521,7 +538,10 @@ components:
         namespace: {type: string, default: public}
         group: {type: string, default: DEFAULT_GROUP}
         services:
+          description: 服务名数组、服务名到 upstream 名的对象,或通配符 "*" 自动发现整个 namespace/group
           oneOf:
+            - type: string
+              enum: ['*']
             - type: array
               items: {type: string}
             - type: object
@@ -548,6 +568,7 @@ components:
           $ref: '#/components/schemas/UpstreamConfig'
         empty_grace_sec: {type: integer}
         enabled: {type: boolean}
+        discover_all: {type: boolean}
     SubscriptionEnvelope:
       allOf:
         - $ref: '#/components/schemas/Envelope'
@@ -587,7 +608,7 @@ components:
         state:
           type: string
           enum: [pending, synced, empty, drained, error, unconfigured, disabled]
-        reason: {type: string, nullable: true}
+        reason: {type: string, nullable: true, description: 'no_instances / all_unhealthy / all_disabled / all_filtered / readonly'}
         desired:
           type: array
           items:

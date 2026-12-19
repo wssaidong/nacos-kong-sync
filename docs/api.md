@@ -96,7 +96,8 @@ Kong 集群状态示例：
 - `version` 留空时自动探测（v3 client 200/403 → `3.x`；否则 v2 200/403 → `2.x`；否则 `1.x`）；新增/修改都会执行一次真实实例查询验凭据。
 - `transport`：`auto`（默认，1.x 轮询、2.x/3.x 推送） / `push` / `poll`；1.x 不允许 `push`。
 - `username` 与 `secret_env` 必须同时为空或同时设置。
-- 返回 `201` + `RegistryView`（包含 `effective_transport`，不包含任何凭据内容）。
+- `vport`（可选，参考 Higress VPort）：`{"default": 8080, "services": [{"name": "demo-svc", "value": 9090}]}`，按服务名或解析出的 upstream 名覆盖实例端口，端口范围 1..65535；详情见 [higress-nacos-parity.md](higress-nacos-parity.md)。
+- 返回 `201` + `RegistryView`（包含 `effective_transport` 与 `vport`，不包含任何凭据内容）。
 
 ### 其它接口
 
@@ -131,10 +132,11 @@ Kong 集群状态示例：
 }
 ```
 
-`services` 两种写法：
+`services` 三种写法：
 
 - 服务名数组：upstream 名自动生成 `nacos.<registry>.<namespace>[.<group>].<service>`。
-- 服务名到显式 upstream 名的对象：`{"demo-svc": "my-prefix.demo-svc"}`。显式名字必须符合 Kong 主机名规则，且接管已有外部 upstream 时必须同时设置 `adopt_existing: true`。
+- 服务名到显式 upstream 名的对象：`{"demo-svc": "my-prefix.demo-svc"}`；也可以写成 Higress 风格的 `{"demo-svc": "demo-svc.DEFAULT_GROUP.public.nacos"}`。显式名字必须符合 Kong 主机名规则，且接管已有外部 upstream 时必须同时设置 `adopt_existing: true`。
+- 通配符 `"*"`：参考 Higress Nacos watcher 自动发现当前 namespace + group 下的所有服务，跳过空名和 `consumers:` 前缀服务；服务动态增删，Nacos 2.x/3.x 支持推送通道。订阅返回里 `discover_all=true`、`services=[]`，状态接口列出当前已发现的服务。
 
 规则：
 
@@ -180,7 +182,7 @@ Kong 集群状态示例：
 }
 ```
 
-服务状态取值：`pending`、`synced`、`empty`、`drained`、`error`、`unconfigured`、`disabled`。`reason` 在空状态时给出 `no_instances` / `all_unhealthy` / `all_disabled`；只读集群出现待写变更时 `reason=readonly` 并给出 `pending_writes`。
+服务状态取值：`pending`、`synced`、`empty`、`drained`、`error`、`unconfigured`、`disabled`。`reason` 在空状态时给出 `no_instances` / `all_unhealthy` / `all_disabled` / `all_filtered`（全部实例为 `register-resource=mcp-bridge` 的 MCP 资源）；只读集群出现待写变更时 `reason=readonly` 并给出 `pending_writes`。
 
 ## 指标与健康检查
 

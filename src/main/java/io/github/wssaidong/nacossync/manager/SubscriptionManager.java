@@ -94,6 +94,24 @@ public class SubscriptionManager {
             return List.of();
         }
         List<String> services = new ArrayList<>();
+        if (subscription.get().discoverAll()) {
+            List<String> known = engine == null ? List.of() : engine.knownServices();
+            if (requestedServices == null || requestedServices.isEmpty()) {
+                services.addAll(known);
+            } else {
+                for (String service : requestedServices) {
+                    if (known.contains(service)) {
+                        services.add(service);
+                    }
+                }
+            }
+            if (engine != null) {
+                for (String service : services) {
+                    engine.trigger(service, 0);
+                }
+            }
+            return services;
+        }
         for (var ref : subscription.get().services()) {
             if (requestedServices == null || requestedServices.isEmpty() || requestedServices.contains(ref.service())) {
                 services.add(ref.service());

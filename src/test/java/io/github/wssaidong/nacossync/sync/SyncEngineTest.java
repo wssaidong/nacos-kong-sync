@@ -11,6 +11,7 @@ import io.github.wssaidong.nacossync.domain.Subscription;
 import io.github.wssaidong.nacossync.domain.Target;
 import io.github.wssaidong.nacossync.domain.UpstreamConfig;
 import io.github.wssaidong.nacossync.domain.UpstreamInfo;
+import io.github.wssaidong.nacossync.domain.Vport;
 import io.github.wssaidong.nacossync.kong.KongAuthException;
 import io.github.wssaidong.nacossync.kong.KongConflictException;
 import io.github.wssaidong.nacossync.kong.KongCredentialsMissingException;
@@ -24,6 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
@@ -487,12 +489,145 @@ class SyncEngineTest {
         }
     }
 
+    @Test
+    void vportOverridesKongTargetPort() {
+        FakeSource source = new FakeSource();
+        source.instances = List.of(new Instance("10.0.0.1", 8001, 1.0, true, true));
+        FakeGateway gateway = new FakeGateway();
+        Registry registry = new Registry(
+                "reg-a",
+                List.of("127.0.0.1:8848"),
+                "2.x",
+                RegistryTransport.POLL,
+                10,
+                null,
+                null,
+                "/nacos",
+                5,
+                false,
+                new Vport(0, Map.of("demo-svc", 9090)));
+        SyncEngine engine = new SyncEngine(
+                subscription(300),
+                registry,
+                kongCluster(false),
+                Map.of("demo-svc", "nacos.reg-a.public.demo-svc"),
+                source,
+                gateway,
+                metrics,
+                new AtomicLong(1000)::get);
+        engine.reconcileNow("demo-svc");
+        assertThat(gateway.added).containsExactly(new Added("nacos.reg-a.public.demo-svc", "10.0.0.1:9090", 100));
+        engine.close();
+    }
+
+    @Test
+    void mcpBridgeRegistrationResourceIsFiltered() {
+        FakeSource source = new FakeSource();
+        Instance resource = new Instance("10.0.0.1", 8001, 1.0, true, true, Map.of("register-resource", "mcp-bridge"));
+        source.instances = List.of(resource);
+        FakeGateway gateway = new FakeGateway();
+        SyncEngine engine = engine(
+                subscription(300),
+                registry(RegistryTransport.POLL),
+                kongCluster(false),
+                source,
+                gateway,
+                new AtomicLong(1000));
+        engine.reconcileNow("demo-svc");
+        assertThat(engine.status().services().get(0).state()).isEqualTo("empty");
+        assertThat(engine.status().services().get(0).reason()).isEqualTo("all_filtered");
+        assertThat(gateway.ensured).isEmpty();
+        assertThat(gateway.added).isEmpty();
+
+        source.instances = List.of(resource, new Instance("10.0.0.2", 8002, 1.0, true, true));
+        engine.reconcileNow("demo-svc");
+        assertThat(gateway.added).containsExactly(new Added("nacos.reg-a.public.demo-svc", "10.0.0.2:8002", 100));
+        engine.close();
+    }
+
+    @Test
+    void wildcardDiscoversFiltersDrainsAndRehandlesServices() throws Exception {
+        FakeSource source = new FakeSource();
+        source.services = new ArrayList<>(List.of("svc-a", "consumers:ignored", "svc-b"));
+        source.instancesByService.put("svc-a", List.of(new Instance("10.0.0.1", 8001, 1.0, true, true)));
+        source.instancesByService.put("svc-b", List.of(new Instance("10.0.0.2", 8002, 1.0, true, true)));
+        FakeGateway gateway = new FakeGateway();
+        gateway.isolatedTargets = true;
+        AtomicLong clock = new AtomicLong(1000);
+        SyncEngine engine = wildcardEngine(source, gateway, clock);
+        try {
+            engine.start(0);
+            awaitCondition(() -> engine.knownServices().equals(List.of("svc-a", "svc-b"))
+                    && "synced".equals(engine.status().state()));
+            assertThat(gateway.ensured).contains("nacos.reg-a.public.svc-a", "nacos.reg-a.public.svc-b");
+            source.services = new ArrayList<>(List.of("svc-a"));
+            source.instancesByService.remove("svc-b");
+            engine.discoverNow();
+            drainAndRemove(engine, gateway, clock);
+            assertThat(engine.knownServices()).containsExactly("svc-a");
+            assertThat(gateway.removed).anyMatch(item -> item.upstream().equals("nacos.reg-a.public.svc-b"));
+
+            source.services = new ArrayList<>(List.of("svc-a", "svc-b"));
+            source.instancesByService.put("svc-b", List.of(new Instance("10.0.0.2", 8002, 1.0, true, true)));
+            engine.discoverNow();
+            awaitCondition(() -> engine.knownServices().contains("svc-b")
+                    && "synced".equals(engine.status().state()));
+        } finally {
+            engine.close();
+        }
+    }
+
+    private SyncEngine wildcardEngine(FakeSource source, FakeGateway gateway, AtomicLong clock) {
+        Subscription wildcard = new Subscription(
+                "sub-wild",
+                "kong-a",
+                "reg-a",
+                "public",
+                "DEFAULT_GROUP",
+                List.of(),
+                false,
+                UpstreamConfig.EMPTY,
+                0,
+                true,
+                true);
+        Registry registry = new Registry(
+                "reg-a", List.of("127.0.0.1:8848"), "2.x", RegistryTransport.POLL, 1, null, null, "/nacos", 5, false);
+        return new SyncEngine(wildcard, registry, kongCluster(false), Map.of(), source, gateway, metrics, clock::get);
+    }
+
+    private void drainAndRemove(SyncEngine engine, FakeGateway gateway, AtomicLong clock) throws Exception {
+        long deadline = System.nanoTime() + 5_000_000_000L;
+        while ((engine.knownServices().contains("svc-b") || gateway.removed.isEmpty())
+                && System.nanoTime() < deadline) {
+            clock.addAndGet(6_000_000_000L);
+            engine.reconcileNow("svc-b");
+            engine.discoverNow();
+            Thread.sleep(20);
+        }
+    }
+
+    private static void awaitCondition(Check condition) throws Exception {
+        long deadline = System.nanoTime() + 5_000_000_000L;
+        while (!condition.ok() && System.nanoTime() < deadline) {
+            Thread.sleep(20);
+        }
+        assertThat(condition.ok()).isTrue();
+    }
+
+    @FunctionalInterface
+    private interface Check {
+        boolean ok() throws Exception;
+    }
+
     private static String state(SyncEngine engine) {
         return engine.status().services().get(0).state();
     }
 
     private static final class FakeSource implements InstanceSource {
         private List<Instance> instances = List.of();
+        private List<String> services = List.of();
+        private final Map<String, List<Instance>> instancesByService = new LinkedHashMap<>();
+        private final List<String> unwatched = new CopyOnWriteArrayList<>();
         private RuntimeException failure;
         private int listCalls;
         private final List<String> watched = new CopyOnWriteArrayList<>();
@@ -511,11 +646,26 @@ class SyncEngineTest {
             if (failure != null) {
                 throw failure;
             }
+            if (instancesByService.containsKey(service)) {
+                return instancesByService.get(service);
+            }
             return instances;
+        }
+
+        @Override
+        public List<String> listServices() {
+            return services;
         }
 
         void triggerCallback(String service) {
             callbacks.get(service).accept(service);
+        }
+
+        @Override
+        public void unwatch(String service) {
+            unwatched.add(service);
+            callbacks.remove(service);
+            watched.remove(service);
         }
 
         @Override
@@ -526,12 +676,14 @@ class SyncEngineTest {
 
     private static final class FakeGateway implements KongGateway {
         private final Map<String, Target> targets = new LinkedHashMap<>();
+        private final Map<String, Map<String, Target>> upstreamTargets = new ConcurrentHashMap<>();
+        private boolean isolatedTargets;
         private final Map<String, Target> existingOnRefresh = new LinkedHashMap<>();
-        private final List<String> ensured = new ArrayList<>();
-        private final List<Added> added = new ArrayList<>();
-        private final List<Patched> patched = new ArrayList<>();
-        private final List<Removed> removed = new ArrayList<>();
-        private final List<String> events = new ArrayList<>();
+        private final List<String> ensured = new CopyOnWriteArrayList<>();
+        private final List<Added> added = new CopyOnWriteArrayList<>();
+        private final List<Patched> patched = new CopyOnWriteArrayList<>();
+        private final List<Removed> removed = new CopyOnWriteArrayList<>();
+        private final List<String> events = new CopyOnWriteArrayList<>();
         private RuntimeException ensureFailure;
         private boolean conflictOnce;
         private int conflictTimes;
@@ -550,11 +702,12 @@ class SyncEngineTest {
         @Override
         public Map<String, Target> listTargets(String upstream) {
             listCalls++;
+            Map<String, Target> current = targetsFor(upstream);
             if (listCalls > 1 && !existingOnRefresh.isEmpty()) {
-                targets.clear();
-                targets.putAll(existingOnRefresh);
+                current.clear();
+                current.putAll(existingOnRefresh);
             }
-            return new LinkedHashMap<>(targets);
+            return new LinkedHashMap<>(current);
         }
 
         @Override
@@ -569,19 +722,19 @@ class SyncEngineTest {
             }
             events.add("add");
             added.add(new Added(upstream, target, weight));
-            targets.put(target, new Target("generated-" + added.size(), target, weight));
+            targetsFor(upstream).put(target, new Target("generated-" + added.size(), target, weight));
         }
 
         @Override
         public void setTargetWeight(String upstream, String targetId, int weight) {
             if (patchGoneOnce) {
                 patchGoneOnce = false;
-                targets.entrySet().removeIf(e -> e.getValue().id().equals(targetId));
+                targetsFor(upstream).entrySet().removeIf(e -> e.getValue().id().equals(targetId));
                 throw new KongNotFoundException("gone " + targetId);
             }
             events.add("patch");
             patched.add(new Patched(upstream, targetId, weight));
-            for (Map.Entry<String, Target> entry : targets.entrySet()) {
+            for (Map.Entry<String, Target> entry : targetsFor(upstream).entrySet()) {
                 if (entry.getValue().id().equals(targetId)) {
                     entry.setValue(new Target(targetId, entry.getValue().target(), weight));
                 }
@@ -592,7 +745,7 @@ class SyncEngineTest {
         public void removeTarget(String upstream, String targetId) {
             events.add("remove");
             removed.add(new Removed(upstream, targetId));
-            targets.entrySet().removeIf(e -> e.getValue().id().equals(targetId));
+            targetsFor(upstream).entrySet().removeIf(e -> e.getValue().id().equals(targetId));
         }
 
         @Override
@@ -602,6 +755,13 @@ class SyncEngineTest {
 
         @Override
         public void addUpstreamTags(String name, List<String> tags) {}
+
+        private Map<String, Target> targetsFor(String upstream) {
+            if (!isolatedTargets) {
+                return targets;
+            }
+            return upstreamTargets.computeIfAbsent(upstream, key -> new LinkedHashMap<>());
+        }
     }
 
     private record Added(String upstream, String target, int weight) {}

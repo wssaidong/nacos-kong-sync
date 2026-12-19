@@ -5,6 +5,7 @@ import io.github.wssaidong.nacossync.api.ApiModels.RegistryStatusView;
 import io.github.wssaidong.nacossync.api.ApiModels.RegistryView;
 import io.github.wssaidong.nacossync.domain.Registry;
 import io.github.wssaidong.nacossync.domain.RegistryTransport;
+import io.github.wssaidong.nacossync.domain.Vport;
 import io.github.wssaidong.nacossync.manager.SubscriptionManager;
 import io.github.wssaidong.nacossync.registry.NacosCredentials;
 import io.github.wssaidong.nacossync.registry.NacosCredentialsMissingException;
@@ -149,6 +150,9 @@ public class RegistryService {
                 request.effectiveContextPath() != null
                         ? request.effectiveContextPath()
                         : (existing == null ? null : existing.contextPath()));
+        Vport vport = request.vport() != null
+                ? request.vport().toDomain()
+                : (existing == null ? Vport.NONE : existing.vport());
         return new Registry(
                 name,
                 addresses,
@@ -159,7 +163,8 @@ public class RegistryService {
                 secretEnv,
                 contextPath,
                 Validators.timeoutSec(timeout, 10),
-                Boolean.TRUE.equals(tls));
+                Boolean.TRUE.equals(tls),
+                vport);
     }
 
     private Registry detectAndVerify(Registry candidate) {
@@ -206,7 +211,8 @@ public class RegistryService {
                 registry.secretEnv(),
                 registry.contextPath(),
                 registry.timeoutSec(),
-                registry.tlsInsecureSkipVerify());
+                registry.tlsInsecureSkipVerify(),
+                registry.vport());
     }
 
     private static String normalizeOptional(String value) {

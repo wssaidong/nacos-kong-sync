@@ -43,8 +43,26 @@ final class NacosE2EClient {
             boolean enabled,
             boolean ephemeral)
             throws Exception {
+        register(service, group, namespace, ip, port, weight, healthy, enabled, ephemeral, Map.of());
+    }
+
+    void register(
+            String service,
+            String group,
+            String namespace,
+            String ip,
+            int port,
+            double weight,
+            boolean healthy,
+            boolean enabled,
+            boolean ephemeral,
+            Map<String, String> metadata)
+            throws Exception {
         Map<String, String> form =
                 instanceForm(service, group, namespace, ip, port, weight, healthy, enabled, ephemeral);
+        if (!metadata.isEmpty()) {
+            form.put("metadata", io.github.wssaidong.nacossync.json.JsonCodec.write(metadata));
+        }
         HttpResponse<String> response = v3
                 ? E2EHttp.postForm(baseUrl + "/nacos/v3/client/ns/instance", form, headers())
                 : E2EHttp.postForm(baseUrl + "/nacos/v1/ns/instance", form, Map.of());

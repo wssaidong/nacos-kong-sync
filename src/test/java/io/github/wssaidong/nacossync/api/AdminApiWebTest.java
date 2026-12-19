@@ -437,6 +437,87 @@ class AdminApiWebTest {
                 .andExpect(status().isBadRequest());
     }
 
+    @Test
+    void wildcardSubscriptionCanBeCreatedAndViewed() throws Exception {
+        createKong("kong-a");
+        createRegistry("nacos-a");
+        postJson(
+                        "/api/v1/subscriptions",
+                        Map.of("name", "sub-wild", "kong_cluster", "kong-a", "registry", "nacos-a", "services", "*"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.discover_all").value(true))
+                .andExpect(jsonPath("$.data.services.length()").value(0));
+        mockMvc.perform(get("/api/v1/subscriptions/sub-wild").header(KEY_HEADER, KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.discover_all").value(true));
+        mockMvc.perform(put("/api/v1/subscriptions/sub-wild")
+                        .header(KEY_HEADER, KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(JsonCodec.write(Map.of("services", List.of("demo-svc")))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.discover_all").value(false))
+                .andExpect(jsonPath("$.data.services[0].upstream").value("nacos.nacos-a.public.demo-svc"));
+    }
+
+    @Test
+    void registryVportIsValidatedAndReturned() throws Exception {
+        Map<String, Object> vport =
+                Map.of("default", 8080, "services", List.of(Map.of("name", "demo-svc", "value", 9090)));
+        postJson(
+                        "/api/v1/registries",
+                        Map.of(
+                                "name",
+                                "reg-vport",
+                                "addresses",
+                                List.of(nacos.address()),
+                                "transport",
+                                "poll",
+                                "vport",
+                                vport))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.vport.default").value(8080))
+                .andExpect(jsonPath("$.data.vport.services[0].name").value("demo-svc"))
+                .andExpect(jsonPath("$.data.vport.services[0].value").value(9090));
+    }
+
+    @Test
+    void registryVportRejectsInvalidValues() throws Exception {
+        postJson(
+                        "/api/v1/registries",
+                        Map.of(
+                                "name",
+                                "reg-bad-vport",
+                                "addresses",
+                                List.of(nacos.address()),
+                                "vport",
+                                Map.of("default", 70000)))
+                .andExpect(status().isBadRequest());
+        postJson(
+                        "/api/v1/registries",
+                        Map.of(
+                                "name",
+                                "reg-bad-vport",
+                                "addresses",
+                                List.of(nacos.address()),
+                                "vport",
+                                Map.of(
+                                        "services",
+                                        List.of(
+                                                Map.of("name", "svc", "value", 9090),
+                                                Map.of("name", "SVC", "value", 9091)))))
+                .andExpect(status().isBadRequest());
+        postJson(
+                        "/api/v1/registries",
+                        Map.of(
+                                "name",
+                                "reg-bad-vport",
+                                "addresses",
+                                List.of(nacos.address()),
+                                "vport",
+                                Map.of("services", List.of(Map.of("name", "svc", "value", 0)))))
+                .andExpect(status().isBadRequest());
+    }
+
     private Map<String, Object> subscription(String name, List<String> services) {
         return Map.of("name", name, "kong_cluster", "kong-a", "registry", "nacos-a", "services", services);
     }

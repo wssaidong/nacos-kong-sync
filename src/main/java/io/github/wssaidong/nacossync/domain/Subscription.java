@@ -15,9 +15,35 @@ public record Subscription(
         boolean adoptExisting,
         UpstreamConfig upstreamConfig,
         int emptyGraceSec,
-        boolean enabled) {
+        boolean enabled,
+        boolean discoverAll) {
 
     public Subscription {
         services = List.copyOf(services);
+    }
+
+    public Subscription(
+            String name,
+            String kongCluster,
+            String registry,
+            String namespace,
+            String group,
+            List<ServiceRef> services,
+            boolean adoptExisting,
+            UpstreamConfig upstreamConfig,
+            int emptyGraceSec,
+            boolean enabled) {
+        this(
+                name,
+                kongCluster,
+                registry,
+                namespace,
+                group,
+                services,
+                adoptExisting,
+                upstreamConfig,
+                emptyGraceSec,
+                enabled,
+                false);
     }
 }

@@ -15,6 +15,7 @@ import java.util.function.Consumer;
  */
 public final class NacosInstanceSource implements InstanceSource {
 
+    static final int SERVICE_PAGE_SIZE = 50;
     private final Registry registry;
     private final String namespace;
     private final String group;
@@ -51,25 +52,41 @@ public final class NacosInstanceSource implements InstanceSource {
     @Override
     public List<Instance> listInstances(String service) {
         String path = listPath();
-        NacosCredentials.Resolved creds = credentials
-                .resolve(registry)
-                .orElseThrow(() -> new NacosCredentialsMissingException(
-                        "registry [" + registry.name() + "] credentials not resolvable"));
-        boolean withAuth = !creds.username().isEmpty();
-        if (withAuth && token == null) {
-            login(creds);
-        }
-        NacosHttpResult result = fetch(path, service);
-        if (result.status() == 403 && withAuth) {
-            login(creds);
-            result = fetch(path, service);
-        }
+        NacosHttpResult result = fetchAuthorized(path, query(service));
         if (result.status() != 200) {
             throw new NacosRequestException("instance list of [" + service + "] returned HTTP " + result.status());
         }
         return registry.version().equals("3.x")
                 ? NacosInstanceParser.parseV3(result.body())
                 : NacosInstanceParser.parseV1(result.body());
+    }
+
+    @Override
+    public List<String> listServices() {
+        if (registry.version() == null) {
+            throw new NacosRequestException("registry [" + registry.name() + "] version unknown");
+        }
+        boolean v3 = "3.x".equals(registry.version());
+        String path = v3 ? "/v3/admin/ns/service/list" : "/v1/ns/service/list";
+        List<String> services = new ArrayList<>();
+        int total = Integer.MAX_VALUE;
+        for (int page = 1; page <= 10_000; page++) {
+            NacosHttpResult result = fetchAuthorized(path, serviceListQuery(page, v3));
+            if (result.status() != 200) {
+                throw new NacosRequestException(
+                        "service list of registry [" + registry.name() + "] returned HTTP " + result.status());
+            }
+            NacosServiceListParser.Page parsed =
+                    v3 ? NacosServiceListParser.parseV3(result.body()) : NacosServiceListParser.parseV1(result.body());
+            services.addAll(parsed.services());
+            total = parsed.totalCount();
+            if (parsed.services().isEmpty()
+                    || services.size() >= total
+                    || parsed.services().size() < SERVICE_PAGE_SIZE) {
+                break;
+            }
+        }
+        return services;
     }
 
     @Override
@@ -87,6 +104,25 @@ public final class NacosInstanceSource implements InstanceSource {
         }
     }
 
+    @Override
+    public void unwatch(String service) {
+        List<Watched> removed = new ArrayList<>();
+        synchronized (watched) {
+            watched.removeIf(item -> {
+                if (item.service().equals(service)) {
+                    removed.add(item);
+                    return true;
+                }
+                return false;
+            });
+        }
+        if (notifier != null) {
+            for (Watched item : removed) {
+                notifier.unsubscribe(item.service(), item.group(), item.consumer());
+            }
+        }
+    }
+
     private String listPath() {
         if (registry.version() == null) {
             throw new NacosRequestException("registry [" + registry.name() + "] version unknown");
@@ -94,8 +130,21 @@ public final class NacosInstanceSource implements InstanceSource {
         return registry.version().equals("3.x") ? "/v3/client/ns/instance/list" : "/v1/ns/instance/list";
     }
 
-    private NacosHttpResult fetch(String path, String service) {
-        return http.get(path, query(service), token);
+    private NacosHttpResult fetchAuthorized(String path, Map<String, String> query) {
+        NacosCredentials.Resolved creds = credentials
+                .resolve(registry)
+                .orElseThrow(() -> new NacosCredentialsMissingException(
+                        "registry [" + registry.name() + "] credentials not resolvable"));
+        boolean withAuth = !creds.username().isEmpty();
+        if (withAuth && token == null) {
+            login(creds);
+        }
+        NacosHttpResult result = http.get(path, query, token);
+        if (result.status() == 403 && withAuth) {
+            login(creds);
+            result = http.get(path, query, token);
+        }
+        return result;
     }
 
     private Map<String, String> query(String service) {
@@ -107,6 +156,19 @@ public final class NacosInstanceSource implements InstanceSource {
         } else {
             params.put("serviceName", group + "@@" + service);
         }
+        return params;
+    }
+
+    private Map<String, String> serviceListQuery(int page, boolean v3) {
+        Map<String, String> params = new HashMap<>();
+        params.put("namespaceId", namespace);
+        if (v3) {
+            params.put("groupNameParam", group);
+        } else {
+            params.put("groupName", group);
+        }
+        params.put("pageNo", String.valueOf(page));
+        params.put("pageSize", String.valueOf(SERVICE_PAGE_SIZE));
         return params;
     }
 

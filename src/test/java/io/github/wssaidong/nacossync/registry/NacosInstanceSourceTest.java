@@ -6,9 +6,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.github.wssaidong.nacossync.domain.Instance;
 import io.github.wssaidong.nacossync.domain.Registry;
 import io.github.wssaidong.nacossync.domain.RegistryTransport;
+import io.github.wssaidong.nacossync.json.JsonCodec;
 import io.github.wssaidong.nacossync.secrets.SecretLookup;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.RecordedRequest;
@@ -190,6 +193,88 @@ class NacosInstanceSourceTest {
             assertThat(ignore.listInstances("demo-svc")).isEmpty();
         }
         assertThat(server.getRequestCount()).isEqualTo(1);
+    }
+
+    @Test
+    void v1ServiceListPaginatesByFifty() throws Exception {
+        List<String> page1 = new ArrayList<>();
+        for (int i = 1; i <= 50; i++) {
+            page1.add("svc-" + i);
+        }
+        server.enqueue(new MockResponse().setBody(JsonCodec.write(Map.of("count", 51, "doms", page1))));
+        server.enqueue(new MockResponse().setBody(JsonCodec.write(Map.of("count", 51, "doms", List.of("svc-51")))));
+        try (NacosInstanceSource ignore = source(registry("2.x", List.of(address()), null))) {
+            List<String> services = ignore.listServices();
+            assertThat(services).hasSize(51).contains("svc-1", "svc-50", "svc-51");
+        }
+        RecordedRequest first = server.takeRequest();
+        assertThat(first.getPath()).startsWith("/nacos/v1/ns/service/list?");
+        assertThat(first.getPath())
+                .contains("namespaceId=public")
+                .contains("groupName=DEFAULT_GROUP")
+                .contains("pageNo=1")
+                .contains("pageSize=50");
+        RecordedRequest second = server.takeRequest();
+        assertThat(second.getPath()).contains("pageNo=2");
+    }
+
+    @Test
+    void v3ServiceListUsesAdminEndpointWithToken() throws Exception {
+        server.enqueue(new MockResponse().setBody("{\"accessToken\":\"tok-v3\"}"));
+        server.enqueue(new MockResponse()
+                .setBody("{\"code\":0,\"message\":\"success\",\"data\":{"
+                        + "\"pageItems\":[{\"name\":\"svc-a\"},{\"serviceName\":\"svc-b\"}],\"totalCount\":2}}"));
+        try (NacosInstanceSource ignore = source(registry("3.x", List.of(address()), "probe-user"))) {
+            assertThat(ignore.listServices()).containsExactly("svc-a", "svc-b");
+        }
+        assertThat(server.takeRequest().getPath()).isEqualTo("/nacos/v1/auth/users/login");
+        RecordedRequest list = server.takeRequest();
+        assertThat(list.getPath()).startsWith("/nacos/v3/admin/ns/service/list?");
+        assertThat(list.getPath())
+                .contains("namespaceId=public")
+                .contains("groupNameParam=DEFAULT_GROUP")
+                .contains("pageNo=1")
+                .contains("pageSize=50");
+        assertThat(list.getHeader("accessToken")).isEqualTo("tok-v3");
+    }
+
+    @Test
+    void serviceListReloginsOn403AndRejectsBadStatusOrCode() throws Exception {
+        server.enqueue(new MockResponse().setBody("{\"accessToken\":\"old\"}"));
+        server.enqueue(new MockResponse().setResponseCode(403));
+        server.enqueue(new MockResponse().setBody("{\"accessToken\":\"fresh\"}"));
+        server.enqueue(new MockResponse().setBody("{\"count\":1,\"doms\":[\"svc-a\"]}"));
+        try (NacosInstanceSource ignore = source(registry("2.x", List.of(address()), "probe-user"))) {
+            assertThat(ignore.listServices()).containsExactly("svc-a");
+        }
+        server.enqueue(new MockResponse().setResponseCode(500));
+        try (NacosInstanceSource ignore = source(registry("2.x", List.of(address()), null))) {
+            assertThatThrownBy(ignore::listServices)
+                    .isInstanceOf(NacosRequestException.class)
+                    .hasMessageContaining("500");
+        }
+        server.enqueue(new MockResponse().setBody("{\"code\":30000,\"message\":\"bad\"}"));
+        try (NacosInstanceSource ignore = source(registry("3.x", List.of(address()), null))) {
+            assertThatThrownBy(ignore::listServices)
+                    .isInstanceOf(NacosRequestException.class)
+                    .hasMessageContaining("30000");
+        }
+    }
+
+    @Test
+    void instanceMetadataIsParsedAndUnwatchIsSafe() throws Exception {
+        server.enqueue(new MockResponse()
+                .setBody("{\"hosts\":[{\"ip\":\"10.0.0.1\",\"port\":8001,\"weight\":1,"
+                        + "\"healthy\":true,\"enabled\":true,"
+                        + "\"metadata\":{\"register-resource\":\"mcp-bridge\",\"protocol\":\"http\"}}]}"));
+        try (NacosInstanceSource ignore = source(registry("2.x", List.of(address()), null))) {
+            List<Instance> instances = ignore.listInstances("demo-svc");
+            assertThat(instances).hasSize(1);
+            assertThat(instances.get(0).metadata())
+                    .containsEntry("register-resource", "mcp-bridge")
+                    .containsEntry("protocol", "http");
+            ignore.unwatch("demo-svc");
+        }
     }
 
     private String address() {

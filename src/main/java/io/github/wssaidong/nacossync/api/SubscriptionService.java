@@ -77,8 +77,10 @@ public class SubscriptionService {
         Registry registry = findRegistry(subscription.registry());
         KongCluster cluster = findCluster(subscription.kongCluster());
         Map<String, String> resolved = resolve(subscription, registry);
-        checkCollision(subscription, resolved);
-        checkOwnership(subscription, resolved, Map.of(), cluster);
+        if (!subscription.discoverAll()) {
+            checkCollision(subscription, resolved);
+            checkOwnership(subscription, resolved, Map.of(), cluster);
+        }
         subscriptions.insert(subscription, resolved);
         manager.reload(name);
         audit.log("create_subscription", name, "ok");
@@ -96,8 +98,10 @@ public class SubscriptionService {
         KongCluster cluster = findCluster(updated.kongCluster());
         Map<String, String> resolved = resolve(updated, registry);
         Map<String, String> oldResolved = subscriptions.findResolved(name);
-        checkCollision(updated, resolved);
-        checkOwnership(updated, resolved, oldResolved, cluster);
+        if (!updated.discoverAll()) {
+            checkCollision(updated, resolved);
+            checkOwnership(updated, resolved, oldResolved, cluster);
+        }
         subscriptions.update(updated, resolved);
         manager.reload(name);
         audit.log("update_subscription", name, "ok");
@@ -122,11 +126,13 @@ public class SubscriptionService {
         if (requested == null) {
             requested = List.of();
         }
-        List<String> known =
-                subscription.services().stream().map(ServiceRef::service).toList();
-        for (String service : requested) {
-            if (!known.contains(service)) {
-                throw ApiException.badRequest("service [" + service + "] is not in subscription [" + name + "]");
+        if (!subscription.discoverAll()) {
+            List<String> known =
+                    subscription.services().stream().map(ServiceRef::service).toList();
+            for (String service : requested) {
+                if (!known.contains(service)) {
+                    throw ApiException.badRequest("service [" + service + "] is not in subscription [" + name + "]");
+                }
             }
         }
         List<String> triggered = manager.triggerSync(name, requested);
@@ -154,7 +160,7 @@ public class SubscriptionService {
 
     private static Subscription build(String name, SubscriptionRequest request, Subscription existing) {
         Identity identity = resolveIdentity(request, existing);
-        List<ServiceRef> services = resolveServices(request, existing);
+        ServicePlan plan = resolveServices(request, existing);
         boolean adoptExisting = request.adoptExisting() != null
                 ? request.adoptExisting()
                 : (existing != null && existing.adoptExisting());
@@ -174,11 +180,12 @@ public class SubscriptionService {
                 identity.registry(),
                 identity.namespace(),
                 identity.group(),
-                services,
+                plan.services(),
                 adoptExisting,
                 upstreamConfig == null ? UpstreamConfig.EMPTY : upstreamConfig,
                 emptyGraceSec,
-                enabled);
+                enabled,
+                plan.discoverAll());
     }
 
     private static Identity resolveIdentity(SubscriptionRequest request, Subscription existing) {
@@ -212,12 +219,15 @@ public class SubscriptionService {
         return new Identity(kongCluster, registry, namespace, group);
     }
 
-    private static List<ServiceRef> resolveServices(SubscriptionRequest request, Subscription existing) {
+    private static ServicePlan resolveServices(SubscriptionRequest request, Subscription existing) {
         if (request.services() != null) {
-            return request.parseServices();
+            if (request.isWildcard()) {
+                return new ServicePlan(List.of(), true);
+            }
+            return new ServicePlan(request.parseServices(), false);
         }
         if (existing != null) {
-            return existing.services();
+            return new ServicePlan(existing.services(), existing.discoverAll());
         }
         throw ApiException.badRequest("services is required");
     }
@@ -284,4 +294,6 @@ public class SubscriptionService {
     }
 
     private record Identity(String kongCluster, String registry, String namespace, String group) {}
+
+    private record ServicePlan(List<ServiceRef> services, boolean discoverAll) {}
 }

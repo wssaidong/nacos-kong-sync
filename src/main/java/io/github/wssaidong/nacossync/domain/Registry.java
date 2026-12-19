@@ -16,6 +16,7 @@ public final class Registry {
     private final String contextPath;
     private final int timeoutSec;
     private final boolean tlsInsecureSkipVerify;
+    private final Vport vport;
     private volatile String version;
 
     public Registry(
@@ -29,6 +30,32 @@ public final class Registry {
             String contextPath,
             int timeoutSec,
             boolean tlsInsecureSkipVerify) {
+        this(
+                name,
+                addresses,
+                version,
+                transport,
+                pollIntervalSec,
+                username,
+                secretEnv,
+                contextPath,
+                timeoutSec,
+                tlsInsecureSkipVerify,
+                Vport.NONE);
+    }
+
+    public Registry(
+            String name,
+            List<String> addresses,
+            String version,
+            RegistryTransport transport,
+            int pollIntervalSec,
+            String username,
+            String secretEnv,
+            String contextPath,
+            int timeoutSec,
+            boolean tlsInsecureSkipVerify,
+            Vport vport) {
         this.name = name;
         this.addresses = List.copyOf(addresses);
         this.version = version;
@@ -39,6 +66,7 @@ public final class Registry {
         this.contextPath = contextPath == null || contextPath.isBlank() ? "/nacos" : contextPath;
         this.timeoutSec = timeoutSec;
         this.tlsInsecureSkipVerify = tlsInsecureSkipVerify;
+        this.vport = vport == null ? Vport.NONE : vport;
     }
 
     public String name() {
@@ -83,6 +111,10 @@ public final class Registry {
 
     public boolean tlsInsecureSkipVerify() {
         return tlsInsecureSkipVerify;
+    }
+
+    public Vport vport() {
+        return vport;
     }
 
     /**

@@ -18,6 +18,14 @@
 - 完整真实容器 E2E 测试（`-Pit` profile）：真实 PostgreSQL + Kong 3.9.2/3.0.1 + Nacos 2.5.5/3.3.1(鉴权)，覆盖设计第 14 节场景 1–17、两套通道(轮询与 gRPC 推送)、故障隔离恢复、数据面流量与组件重启恢复。
 - 文档：`README.md`、`docs/api.md`、`docs/openapi.yaml`、`CONTRIBUTING.md`、`SECURITY.md`、`CHANGELOG.md`。
 
+### Added (Higress Nacos parity)
+
+- 通配符订阅 `services: "*"`:参考 Higress Nacos watcher 分页拉取服务列表(1.x/2.x v1 接口与 3.x admin 接口)、过滤 `consumers:` 服务、动态发现/移除服务，Nacos 2.x/3.x 下同时支持推送通道。
+- 注册中心 `vport` 虚拟端口:默认端口与按服务/upstream 覆盖，支持 Higress `vport.default` / `vport.services[].{name,value}` 结构。
+- 解析 Nacos 实例 metadata，过滤 `register-resource=mcp-bridge` 的 MCP 资源实例，状态新增 `reason=all_filtered`。
+- Kong upstream 归属守卫：已存在但缺少本订阅 `nacos-sync:<订阅名>` 标签的 upstream 不会被自动写入/接管。
+- 新增 `docs/higress-nacos-parity.md` 与对应真实容器 E2E 测试。
+
 ### Changed
 
 - 版本探测严格按设计：只有 200/403 判定为对应版本，其它状态（如 500）返回错误而不是误判。
