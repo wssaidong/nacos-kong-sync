@@ -37,6 +37,11 @@ const ROUTES = {
     subtitle: '查看 Kong 集群、Nacos 注册中心与订阅同步状态',
     render: renderOverview,
   },
+  monitor: {
+    title: '同步观测',
+    subtitle: '实时观察同步状态、期望与实际 Targets 一致性及 Prometheus 指标',
+    render: renderMonitor,
+  },
   kong: {
     title: 'Kong 集群',
     subtitle: '登记并管理目标 Kong 3.x Admin API 集群',
@@ -61,13 +66,21 @@ const state = {
   subscriptions: [],
   statuses: new Map(),
   loaded: false,
+  loading: false,
+  metrics: null,
+  metricsError: null,
+  lastRefreshAt: null,
+  autoRefreshSec: 10,
+  monitorFilter: 'all',
 };
 
 let navSeq = 0;
 let healthTimer = null;
+let autoRefreshTimer = null;
 
 document.addEventListener('DOMContentLoaded', () => {
   initApiKeyFromStorage();
+  loadAutoRefreshSetting();
   bindAuth();
   bindShell();
   onUnauthorized(handleUnauthorized);
@@ -75,6 +88,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (document.getElementById('app').hidden || !hasApiKey()) {
       return;
     }
+    stopAutoRefresh();
     state.route = parseRoute();
     applyRouteChrome();
     refreshRoute({ spinner: true });
@@ -135,6 +149,7 @@ function bindShell() {
   document.getElementById('refresh-btn').addEventListener('click', () => refreshRoute({ spinner: true, notify: true }));
   document.getElementById('logout-btn').addEventListener('click', () => {
     clearApiKey();
+    stopAutoRefresh();
     document.querySelectorAll('dialog[open]').forEach((dialog) => dialog.close());
     resetState();
     showAuth();
@@ -160,6 +175,7 @@ function showApp() {
 
 function showAuth(message = '') {
   stopHealthPolling();
+  stopAutoRefresh();
   document.getElementById('app').hidden = true;
   document.getElementById('auth-screen').hidden = false;
   const input = document.getElementById('api-key-input');
@@ -186,6 +202,7 @@ function hideAuthError() {
 
 function handleUnauthorized() {
   clearApiKey();
+  stopAutoRefresh();
   document.querySelectorAll('dialog[open]').forEach((dialog) => dialog.close());
   resetState();
   showAuth('API Key 无效或已失效，请重新输入。');
@@ -197,6 +214,10 @@ function resetState() {
   state.subscriptions = [];
   state.statuses = new Map();
   state.loaded = false;
+  state.loading = false;
+  state.metrics = null;
+  state.metricsError = null;
+  state.lastRefreshAt = null;
 }
 
 function parseRoute() {
@@ -275,13 +296,57 @@ async function updateHealth() {
   text.textContent = online ? '服务在线' : '服务离线';
 }
 
+function loadAutoRefreshSetting() {
+  try {
+    const saved = Number(localStorage.getItem('nks.console.autoRefresh'));
+    state.autoRefreshSec = [0, 5, 10, 30].includes(saved) ? saved : 10;
+  } catch {
+    state.autoRefreshSec = 10;
+  }
+}
+
+function saveAutoRefreshSetting() {
+  try {
+    localStorage.setItem('nks.console.autoRefresh', String(state.autoRefreshSec));
+  } catch {
+    // 浏览器禁用存储时仅保留当前会话设置
+  }
+}
+
+function stopAutoRefresh() {
+  if (autoRefreshTimer) {
+    window.clearInterval(autoRefreshTimer);
+    autoRefreshTimer = null;
+  }
+}
+
+function scheduleAutoRefresh() {
+  stopAutoRefresh();
+  if (state.route !== 'monitor' || !state.autoRefreshSec || state.autoRefreshSec <= 0) {
+    return;
+  }
+  if (document.getElementById('app').hidden || !hasApiKey()) {
+    return;
+  }
+  autoRefreshTimer = window.setInterval(() => {
+    if (document.hidden || state.loading || document.getElementById('app').hidden || !hasApiKey()) {
+      return;
+    }
+    refreshRoute({ spinner: false });
+  }, state.autoRefreshSec * 1000);
+}
+
 /* ---------- 路由与数据刷新 ---------- */
 
 async function refreshRoute({ spinner = false, notify = false } = {}) {
   if (document.getElementById('app').hidden) {
     return;
   }
+  if (!spinner && state.loading) {
+    return;
+  }
   const seq = ++navSeq;
+  state.loading = true;
   const route = state.route;
   const view = document.getElementById('view');
   const refreshBtn = document.getElementById('refresh-btn');
@@ -303,12 +368,19 @@ async function refreshRoute({ spinner = false, notify = false } = {}) {
     state.clusters = clusters?.items || [];
     state.registries = registries?.items || [];
     state.subscriptions = subscriptions?.items || [];
-    if (route === 'overview' || route === 'subscriptions') {
+    if (route === 'overview' || route === 'subscriptions' || route === 'monitor') {
       await loadStatuses(seq);
     }
     if (seq !== navSeq) {
       return;
     }
+    if (route === 'monitor') {
+      await loadMetrics(seq);
+      if (seq !== navSeq) {
+        return;
+      }
+    }
+    state.lastRefreshAt = new Date();
     state.loaded = true;
     renderCurrentView();
     if (notify) {
@@ -321,10 +393,31 @@ async function refreshRoute({ spinner = false, notify = false } = {}) {
     view.replaceChildren(errorBlock(error.message, () => refreshRoute({ spinner: true })));
   } finally {
     if (seq === navSeq) {
+      state.loading = false;
       view.setAttribute('aria-busy', 'false');
       refreshBtn.disabled = false;
       refreshBtn.querySelector('.icon').classList.remove('spin');
     }
+  }
+}
+
+async function loadMetrics(seq) {
+  try {
+    const text = await api.getPrometheusText();
+    if (seq !== navSeq) {
+      return;
+    }
+    state.metrics = parsePrometheusMetrics(text);
+    state.metricsError = null;
+  } catch (error) {
+    if (error.status === 401) {
+      throw error;
+    }
+    if (seq !== navSeq) {
+      return;
+    }
+    state.metrics = null;
+    state.metricsError = error.message || '无法抓取 /actuator/prometheus 指标';
   }
 }
 
@@ -351,6 +444,7 @@ function renderCurrentView() {
   const view = document.getElementById('view');
   const nodes = ROUTES[state.route].render();
   view.replaceChildren(...(Array.isArray(nodes) ? nodes : [nodes]).filter(Boolean));
+  scheduleAutoRefresh();
 }
 
 /* ---------- 通用小组件 ---------- */
@@ -521,15 +615,724 @@ function subscriptionChips(sub) {
   ];
 }
 
+/* ---------- 一致性分析与同步观测 ---------- */
+
+function pollIntervalFor(sub) {
+  if (!sub) {
+    return 10;
+  }
+  const registry = state.registries.find((item) => item.name === sub.registry);
+  return registry?.poll_interval_sec || 10;
+}
+
+function analyzeService(sub, svc, pollIntervalSec = pollIntervalFor(sub)) {
+  const desired = new Map((svc.desired || []).map((item) => [item.target, item.weight]));
+  const actual = new Map((svc.actual || []).map((item) => [item.target, item.weight]));
+  const missing = [];
+  const extra = [];
+  const weightDiffs = [];
+  for (const [target, weight] of desired) {
+    if (!actual.has(target)) {
+      missing.push({ target, desiredWeight: weight });
+    } else if (actual.get(target) !== weight) {
+      weightDiffs.push({ target, desiredWeight: weight, actualWeight: actual.get(target) });
+    }
+  }
+  for (const [target, weight] of actual) {
+    if (!desired.has(target)) {
+      extra.push({ target, actualWeight: weight });
+    }
+  }
+  const targetsMatch = missing.length === 0 && extra.length === 0 && weightDiffs.length === 0;
+  let kind = 'consistent';
+  if (svc.state === 'disabled') {
+    kind = 'disabled';
+  } else if (svc.state === 'error' || svc.state === 'unconfigured') {
+    kind = 'error';
+  } else if (!targetsMatch) {
+    kind = 'diff';
+  } else if (svc.state === 'pending' || (svc.pending_writes || 0) > 0) {
+    kind = 'pending';
+  }
+  const lastSuccess = svc.last_success_at ? new Date(svc.last_success_at) : null;
+  const ageSeconds =
+    lastSuccess && !Number.isNaN(lastSuccess.getTime())
+      ? Math.max(0, Math.round((Date.now() - lastSuccess.getTime()) / 1000))
+      : null;
+  const staleThresholdSec = Math.max(30, pollIntervalSec * 3);
+  const stale =
+    ageSeconds !== null &&
+    !['disabled', 'error', 'unconfigured', 'pending'].includes(svc.state) &&
+    ageSeconds > staleThresholdSec;
+  return {
+    desired,
+    actual,
+    missing,
+    extra,
+    weightDiffs,
+    targetsMatch,
+    kind,
+    stale,
+    ageSeconds,
+    staleThresholdSec,
+    desiredCount: desired.size,
+    actualCount: actual.size,
+  };
+}
+
+function syntheticAnalysis(kind) {
+  return {
+    desired: new Map(),
+    actual: new Map(),
+    missing: [],
+    extra: [],
+    weightDiffs: [],
+    targetsMatch: true,
+    kind,
+    stale: false,
+    ageSeconds: null,
+    staleThresholdSec: 0,
+    desiredCount: 0,
+    actualCount: 0,
+  };
+}
+
+function consistencyKindLabel(kind) {
+  if (kind === 'consistent') {
+    return '一致';
+  }
+  if (kind === 'diff') {
+    return '不一致';
+  }
+  if (kind === 'pending') {
+    return '待同步';
+  }
+  if (kind === 'disabled') {
+    return '已停用';
+  }
+  return '异常';
+}
+
+function consistencyBadge(analysis) {
+  const kind = analysis?.kind || 'pending';
+  const stateName =
+    kind === 'consistent'
+      ? 'synced'
+      : kind === 'diff'
+        ? 'error'
+        : kind === 'pending'
+          ? 'pending'
+          : kind === 'disabled'
+            ? 'disabled'
+            : 'error';
+  return badge(stateName, consistencyKindLabel(kind));
+}
+
+function diffSummary(analysis) {
+  const parts = [];
+  if (analysis.missing.length) {
+    parts.push(
+      `缺失 ${analysis.missing
+        .map((item) => `${item.target}（权重 ${item.desiredWeight}）`)
+        .join('、')}`,
+    );
+  }
+  if (analysis.extra.length) {
+    parts.push(
+      `多余 ${analysis.extra
+        .map((item) => `${item.target}（权重 ${item.actualWeight}）`)
+        .join('、')}`,
+    );
+  }
+  if (analysis.weightDiffs.length) {
+    parts.push(
+      `权重差异 ${analysis.weightDiffs
+        .map((item) => `${item.target}（期望 ${item.desiredWeight} / 实际 ${item.actualWeight}）`)
+        .join('、')}`,
+    );
+  }
+  return parts.join('；');
+}
+
+function consistencyDescription(row) {
+  const { svc, analysis, note } = row;
+  if (!svc) {
+    return note || '暂无可同步服务';
+  }
+  if (analysis.kind === 'diff') {
+    return diffSummary(analysis);
+  }
+  if (analysis.kind === 'error') {
+    return svc.error || '同步失败，无法确认数据一致性';
+  }
+  if (analysis.kind === 'pending') {
+    if (svc.pending_writes) {
+      return `存在 ${svc.pending_writes} 项待写变更（只读集群或写入受限）`;
+    }
+    return svc.reason ? `${reasonLabel(svc.reason)}（${svc.reason}）` : '等待对账完成';
+  }
+  if (analysis.kind === 'disabled') {
+    return '订阅已停用，未执行对账';
+  }
+  if (analysis.stale) {
+    return `期望与实际一致，但超过 ${analysis.staleThresholdSec}s 未成功对账`;
+  }
+  return '期望 Targets 与 Kong 实际 Targets 完全一致';
+}
+
+function summarizeConsistency(rows) {
+  const withSvc = rows.filter((row) => row.svc);
+  const countKind = (kind) => withSvc.filter((row) => row.analysis.kind === kind).length;
+  const consistent = countKind('consistent');
+  const diff = countKind('diff');
+  const pending = countKind('pending');
+  const error = countKind('error');
+  const disabled = countKind('disabled');
+  const stale = withSvc.filter((row) => row.analysis.stale).length;
+  const pendingWrites = withSvc.reduce((sum, row) => sum + (row.svc.pending_writes || 0), 0);
+  const desiredTargets = withSvc.reduce((sum, row) => sum + row.analysis.desiredCount, 0);
+  const actualTargets = withSvc.reduce((sum, row) => sum + row.analysis.actualCount, 0);
+  const comparable = consistent + diff;
+  return {
+    total: withSvc.length,
+    consistent,
+    diff,
+    pending,
+    error,
+    disabled,
+    stale,
+    pendingWrites,
+    desiredTargets,
+    actualTargets,
+    comparable,
+    consistencyRate: comparable ? Math.round((consistent / comparable) * 100) : null,
+  };
+}
+
+function buildMonitorRows() {
+  const rows = [];
+  for (const sub of state.subscriptions) {
+    const status = state.statuses.get(sub.name);
+    const poll = pollIntervalFor(sub);
+    if (!status) {
+      rows.push({
+        sub,
+        status,
+        svc: null,
+        analysis: syntheticAnalysis('pending'),
+        statusError: '尚未获取到状态快照',
+        note: '尚未获取到状态快照',
+      });
+      continue;
+    }
+    if (status.error && !(status.services || []).length) {
+      rows.push({
+        sub,
+        status,
+        svc: null,
+        analysis: syntheticAnalysis('error'),
+        statusError: status.error,
+        note: status.error,
+      });
+      continue;
+    }
+    if (!(status.services || []).length) {
+      rows.push({
+        sub,
+        status,
+        svc: null,
+        analysis: syntheticAnalysis(sub.enabled ? 'pending' : 'disabled'),
+        statusError: null,
+        note: sub.enabled ? (sub.discover_all ? '等待发现服务' : '暂无服务') : '订阅已停用',
+      });
+      continue;
+    }
+    for (const svc of status.services) {
+      rows.push({
+        sub,
+        status,
+        svc,
+        analysis: analyzeService(sub, svc, poll),
+        statusError: null,
+        note: null,
+      });
+    }
+  }
+  const rank = { diff: 0, error: 1, pending: 2, consistent: 3, disabled: 4 };
+  rows.sort((a, b) => {
+    const rankOf = (row) => {
+      if (row.analysis.kind === 'consistent' && row.analysis.stale) {
+        return 0.5;
+      }
+      return rank[row.analysis.kind] ?? 5;
+    };
+    const ra = rankOf(a);
+    const rb = rankOf(b);
+    if (ra !== rb) {
+      return ra - rb;
+    }
+    const subCompare = (a.sub?.name || '').localeCompare(b.sub?.name || '');
+    if (subCompare !== 0) {
+      return subCompare;
+    }
+    return (a.svc?.service || '').localeCompare(b.svc?.service || '');
+  });
+  return rows;
+}
+
+function parsePrometheusMetrics(text) {
+  const metrics = {
+    sampleCount: 0,
+    targetDesired: 0,
+    targetActive: 0,
+    subscriptionSynced: 0,
+    reconcileSuccess: 0,
+    reconcileError: 0,
+    serviceStates: {},
+    lastSuccessTimestamps: [],
+  };
+  for (const rawLine of String(text || '').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) {
+      continue;
+    }
+    const match = line.match(/^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{([^}]*)\})?\s+([-+0-9.eE]+)/);
+    if (!match) {
+      continue;
+    }
+    const [, name, labelText, valueText] = match;
+    const value = Number(valueText);
+    if (!Number.isFinite(value)) {
+      continue;
+    }
+    metrics.sampleCount += 1;
+    const labels = {};
+    if (labelText) {
+      const labelRe = /([a-zA-Z_][a-zA-Z0-9_]*)="((?:\\.|[^"])*)"/g;
+      let labelMatch;
+      while ((labelMatch = labelRe.exec(labelText)) !== null) {
+        labels[labelMatch[1]] = labelMatch[2].replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+      }
+    }
+    if (name === 'nks_targets' && labels.side === 'desired') {
+      metrics.targetDesired += value;
+    } else if (name === 'nks_targets' && labels.side === 'active') {
+      metrics.targetActive += value;
+    } else if (name === 'nks_subscription_synced') {
+      metrics.subscriptionSynced += value;
+    } else if (name === 'nks_reconcile_total') {
+      if (labels.result === 'success') {
+        metrics.reconcileSuccess += value;
+      } else if (labels.result === 'error') {
+        metrics.reconcileError += value;
+      }
+    } else if (name === 'nks_service_state') {
+      const key = labels.state || 'unknown';
+      metrics.serviceStates[key] = (metrics.serviceStates[key] || 0) + value;
+    } else if (name === 'nks_last_success_timestamp' && value > 0) {
+      metrics.lastSuccessTimestamps.push(value);
+    }
+  }
+  return metrics;
+}
+
+function metricTile(label, value, meta, badgeNode, alert = false) {
+  return h(
+    'div',
+    { class: `metric-tile${alert ? ' is-alert' : ''}` },
+    h('div', { class: 'metric-label' }, label),
+    h('div', { class: 'metric-value-row' }, h('div', { class: 'metric-value' }, value), badgeNode || null),
+    meta ? h('div', { class: 'metric-meta' }, meta) : null,
+  );
+}
+
+function renderMonitorMetrics(metrics, error) {
+  const header = h(
+    'div',
+    { class: 'card-header' },
+    h(
+      'div',
+      {},
+      h('h2', {}, 'Prometheus 指标'),
+      h('p', {}, '随页面抓取 /actuator/prometheus 关键指标，校验同步计数与 target 总数'),
+    ),
+    h(
+      'div',
+      { class: 'inline-meta' },
+      error ? badge('error', '抓取失败') : metrics ? badge('synced', '已抓取') : badge('pending', '暂无数据'),
+      metrics ? tag(`${metrics.sampleCount} 条样本`) : null,
+    ),
+  );
+  if (error) {
+    return h(
+      'section',
+      { class: 'card' },
+      header,
+      errorBlock(error, () => refreshRoute({ spinner: false }), '指标抓取失败'),
+    );
+  }
+  if (!metrics) {
+    return h('section', { class: 'card' }, header, h('p', { class: 'field-hint' }, '暂无 Prometheus 指标样本。'));
+  }
+  const targetMatch = metrics.targetDesired === metrics.targetActive;
+  const serviceTotal = Object.values(metrics.serviceStates).reduce((sum, value) => sum + value, 0);
+  const stateEntries = Object.entries(metrics.serviceStates).filter(([, value]) => value > 0);
+  const lastSuccess = metrics.lastSuccessTimestamps.length ? Math.max(...metrics.lastSuccessTimestamps) : null;
+  return h(
+    'section',
+    { class: 'card' },
+    header,
+    h(
+      'div',
+      { class: 'metric-grid' },
+      metricTile(
+        '目标总数（nks_targets）',
+        `${metrics.targetDesired} / ${metrics.targetActive}`,
+        '期望 / 实际（active）target 总数',
+        targetMatch ? badge('synced', '一致') : badge('error', '不一致'),
+        !targetMatch,
+      ),
+      metricTile('已同步订阅（nks_subscription_synced）', String(metrics.subscriptionSynced), '整体 state=synced 的订阅数'),
+      metricTile(
+        '对账次数（nks_reconcile_total）',
+        String(metrics.reconcileSuccess),
+        `成功 · 失败 ${metrics.reconcileError}`,
+        metrics.reconcileError > 0 ? badge('error', '有失败') : null,
+        metrics.reconcileError > 0,
+      ),
+      metricTile(
+        '最近成功时间（nks_last_success_timestamp）',
+        lastSuccess ? formatTime(new Date(lastSuccess * 1000).toISOString()) : '—',
+        '所有订阅/服务中的最新成功时间',
+      ),
+      metricTile(
+        '服务状态（nks_service_state）',
+        String(serviceTotal),
+        stateEntries.length ? stateEntries.map(([key, value]) => `${stateLabel(key)} ${value}`).join(' · ') : '暂无服务状态样本',
+        metrics.serviceStates.error > 0 ? badge('error', '有异常') : null,
+        (metrics.serviceStates.error || 0) > 0,
+      ),
+    ),
+  );
+}
+
+function renderMonitor() {
+  const rows = buildMonitorRows();
+  const summary = summarizeConsistency(rows);
+  const enabledSubs = state.subscriptions.filter((sub) => sub.enabled);
+  const syncedSubs = enabledSubs.filter((sub) => state.statuses.get(sub.name)?.state === 'synced').length;
+  const errorCount = rows.filter((row) => row.analysis.kind === 'error').length;
+  const pendingCount = rows.filter((row) => row.analysis.kind === 'pending').length;
+  const staleCount = rows.filter((row) => row.analysis.stale).length;
+  const issueRows = rows.filter(
+    (row) =>
+      row.analysis.kind === 'error' ||
+      row.analysis.kind === 'pending' ||
+      row.analysis.stale ||
+      (row.svc?.pending_writes || 0) > 0,
+  );
+  const alertCount = issueRows.length;
+  const filters = [
+    { key: 'all', label: '全部', count: rows.length },
+    { key: 'diff', label: '数据不一致', count: rows.filter((row) => row.analysis.kind === 'diff').length },
+    { key: 'stale', label: '可能滞后', count: rows.filter((row) => row.analysis.stale).length },
+    { key: 'issues', label: '异常与待处理', count: issueRows.length },
+  ];
+  const currentFilter = filters.some((item) => item.key === state.monitorFilter) ? state.monitorFilter : 'all';
+  const activeFilter = filters.find((item) => item.key === currentFilter);
+  const filteredRows = rows.filter((row) => {
+    if (currentFilter === 'diff') {
+      return row.analysis.kind === 'diff';
+    }
+    if (currentFilter === 'stale') {
+      return row.analysis.stale;
+    }
+    if (currentFilter === 'issues') {
+      return (
+        row.analysis.kind === 'error' ||
+        row.analysis.kind === 'pending' ||
+        row.analysis.stale ||
+        (row.svc?.pending_writes || 0) > 0
+      );
+    }
+    return true;
+  });
+
+  const autoSelect = h(
+    'select',
+    { class: 'select-compact', 'aria-label': '自动刷新间隔' },
+    option('0', '关闭'),
+    option('5', '每 5 秒'),
+    option('10', '每 10 秒'),
+    option('30', '每 30 秒'),
+  );
+  autoSelect.value = String(state.autoRefreshSec);
+  const refreshHintText = () => {
+    const autoText = state.autoRefreshSec > 0 ? `每 ${state.autoRefreshSec} 秒自动刷新` : '自动刷新已关闭';
+    const updated = state.lastRefreshAt ? formatTime(state.lastRefreshAt.toISOString()) : '—';
+    return `${autoText} · 上次更新 ${updated}`;
+  };
+  const hintEl = h('span', { class: 'cell-sub', id: 'auto-refresh-hint' }, refreshHintText());
+  autoSelect.addEventListener('change', (event) => {
+    state.autoRefreshSec = Number(event.target.value);
+    saveAutoRefreshSetting();
+    scheduleAutoRefresh();
+    hintEl.textContent = refreshHintText();
+  });
+
+  const nodes = [];
+  nodes.push(
+    h(
+      'section',
+      { class: 'card monitor-toolbar-card' },
+      h(
+        'div',
+        { class: 'panel-toolbar' },
+        h(
+          'div',
+          { class: 'inline-meta' },
+          h('span', { class: 'live-dot', 'aria-hidden': 'true' }),
+          h('strong', {}, '实时同步观测'),
+          hintEl,
+        ),
+        h(
+          'div',
+          { class: 'toolbar-controls' },
+          h('label', { class: 'inline-control' }, '自动刷新', autoSelect),
+          h(
+            'button',
+            { type: 'button', class: 'btn btn-secondary btn-sm', onClick: () => refreshRoute({ spinner: false }) },
+            icon('refresh', 15),
+            '立即刷新',
+          ),
+        ),
+      ),
+    ),
+  );
+  nodes.push(
+    h(
+      'section',
+      { class: 'stat-grid', 'aria-label': '数据一致性与同步指标' },
+      statCard({
+        label: '数据一致率',
+        value: summary.consistencyRate === null ? '—' : `${summary.consistencyRate}%`,
+        meta:
+          summary.comparable === 0
+            ? '等待首次对账'
+            : `一致 ${summary.consistent} · 不一致 ${summary.diff}`,
+        iconName: 'check',
+        tone: summary.diff ? 'red' : 'green',
+        href: '#/monitor',
+        alert: summary.diff > 0,
+      }),
+      statCard({
+        label: '服务与 Targets',
+        value: summary.total,
+        meta: `期望 ${summary.desiredTargets} · 实际 ${summary.actualTargets} 个 target`,
+        iconName: 'activity',
+        tone: summary.desiredTargets !== summary.actualTargets ? 'red' : 'amber',
+        href: '#/monitor',
+        alert: summary.desiredTargets !== summary.actualTargets,
+      }),
+      statCard({
+        label: '异常与待处理',
+        value: alertCount,
+        meta: `异常 ${errorCount} · 待同步 ${pendingCount} · 滞后 ${staleCount} · 待写 ${summary.pendingWrites}`,
+        iconName: 'alert',
+        tone: alertCount ? 'red' : 'green',
+        href: '#/monitor',
+        alert: alertCount > 0,
+      }),
+      statCard({
+        label: '订阅同步',
+        value: `${syncedSubs}/${enabledSubs.length}`,
+        meta: `${summary.disabled} 个停用服务 · 待写 ${summary.pendingWrites}`,
+        iconName: 'subscription',
+        tone: summary.pendingWrites ? 'amber' : 'violet',
+        href: '#/monitor',
+        alert: summary.pendingWrites > 0,
+      }),
+    ),
+  );
+  nodes.push(renderMonitorMetrics(state.metrics, state.metricsError));
+
+  const columns = [
+    {
+      label: '订阅 / 服务',
+      render: (row) =>
+        h(
+          'div',
+          { class: 'cell-content' },
+          h(
+            'div',
+            { class: 'cell-title' },
+            h(
+              'button',
+              { type: 'button', class: 'link-button', onClick: () => openSubscriptionStatus(row.sub.name) },
+              row.sub.name,
+            ),
+            row.svc ? h('span', { class: 'cell-code' }, row.svc.service) : null,
+          ),
+          row.svc
+            ? h('div', { class: 'cell-sub' }, row.svc.upstream || '—')
+            : h('div', { class: 'cell-sub' }, row.note || '—'),
+        ),
+    },
+    {
+      label: '同步状态',
+      render: (row) => {
+        if (!row.svc) {
+          return h(
+            'div',
+            { class: 'cell-content' },
+            badge(
+              row.analysis.kind === 'error' ? 'error' : row.analysis.kind === 'disabled' ? 'disabled' : 'pending',
+              row.analysis.kind === 'error'
+                ? '异常'
+                : row.analysis.kind === 'disabled'
+                  ? '已停用'
+                  : '待同步',
+            ),
+            h('div', { class: 'cell-sub' }, row.note || '—'),
+          );
+        }
+        return h(
+          'div',
+          { class: 'cell-content' },
+          badge(row.svc.state),
+          h(
+            'div',
+            { class: 'cell-sub' },
+            row.svc.reason ? `${reasonLabel(row.svc.reason)}（${row.svc.reason}）` : stateLabel(row.svc.state),
+          ),
+        );
+      },
+    },
+    {
+      label: '数据一致性',
+      render: (row) =>
+        h(
+          'div',
+          { class: 'cell-content' },
+          h(
+            'div',
+            { class: 'inline-meta' },
+            consistencyBadge(row.analysis),
+            row.analysis.stale ? h('span', { class: 'tag tag-warn' }, '可能滞后') : null,
+          ),
+          h('div', { class: 'cell-sub' }, consistencyDescription(row)),
+        ),
+    },
+    {
+      label: 'Targets',
+      render: (row) => {
+        if (!row.svc) {
+          return h('span', { class: 'cell-sub' }, '—');
+        }
+        const tags = [];
+        if (row.svc.pending_writes > 0) {
+          tags.push(h('span', { class: 'tag tag-warn' }, `待写 ${row.svc.pending_writes}`));
+        }
+        if (row.analysis.stale) {
+          tags.push(h('span', { class: 'tag tag-warn' }, `>${row.analysis.staleThresholdSec}s`));
+        }
+        return h(
+          'div',
+          { class: 'cell-content' },
+          h('div', { class: 'cell-title' }, `${row.analysis.desiredCount} / ${row.analysis.actualCount}`),
+          h('div', { class: 'cell-sub' }, `期望 ${row.analysis.desiredCount} · 实际 ${row.analysis.actualCount}`),
+          tags.length ? h('div', { class: 'inline-meta' }, tags) : null,
+        );
+      },
+    },
+    {
+      label: '最近成功',
+      render: (row) =>
+        row.svc?.last_success_at
+          ? h(
+              'span',
+              { title: formatFullTime(row.svc.last_success_at) },
+              formatTime(row.svc.last_success_at),
+            )
+          : h('span', { class: 'cell-sub' }, '—'),
+    },
+    {
+      label: '操作',
+      render: (row) =>
+        h(
+          'div',
+          { class: 'table-actions' },
+          actionButton('activity', '详情', () => openSubscriptionStatus(row.sub.name)),
+          row.svc
+            ? syncButton({
+                name: row.sub.name,
+                services: [row.svc.service],
+                disabled: !row.sub.enabled,
+                label: '同步',
+                onDone: () => refreshRoute({ spinner: false }),
+              })
+            : null,
+        ),
+    },
+  ];
+
+  nodes.push(
+    h(
+      'section',
+      { class: 'card' },
+      h(
+        'div',
+        { class: 'card-header' },
+        h(
+          'div',
+          {},
+          h('h2', {}, '服务一致性明细'),
+          h('p', {}, `当前显示 ${filteredRows.length}/${rows.length} 个服务 · 按严重程度排序`),
+        ),
+        h(
+          'div',
+          { class: 'filter-bar', role: 'group', 'aria-label': '一致性筛选' },
+          filters.map((item) =>
+            h(
+              'button',
+              {
+                type: 'button',
+                class: 'filter-chip',
+                'aria-pressed': String(item.key === currentFilter),
+                onClick: () => {
+                  state.monitorFilter = item.key;
+                  renderCurrentView();
+                },
+              },
+              item.label,
+              h('span', { class: 'filter-count' }, String(item.count)),
+            ),
+          ),
+        ),
+      ),
+      dataTable({
+        columns,
+        rows: filteredRows,
+        empty: emptyState({
+          iconName: activeFilter.key === 'all' ? 'activity' : 'check',
+          title: activeFilter.key === 'all' ? '暂无可观测的服务' : `没有匹配「${activeFilter.label}」的服务`,
+          description:
+            activeFilter.key === 'all'
+              ? '创建订阅并等待同步器完成首次对账后，这里会展示每个服务的期望/实际 Targets 一致性。'
+              : '可以切换筛选条件或点击刷新获取最新状态。',
+        }),
+      }),
+    ),
+  );
+  return nodes;
+}
+
 /* ---------- 总览 ---------- */
 
 function renderOverview() {
   const nodes = [];
   const statusItems = state.subscriptions.map((sub) => ({ sub, status: state.statuses.get(sub.name) }));
-  const allServices = statusItems.flatMap((item) => item.status?.services || []);
-  const syncedCount = allServices.filter((svc) => svc.state === 'synced').length;
-  const errorCount = allServices.filter((svc) => svc.state === 'error' || svc.state === 'unconfigured').length;
-  const pendingCount = allServices.filter((svc) => svc.state === 'pending').length;
+  const consistency = summarizeConsistency(buildMonitorRows());
   const readonlyCount = state.clusters.filter((cluster) => cluster.readonly).length;
   const pushCount = state.registries.filter((reg) => (reg.effective_transport || reg.transport) === 'push').length;
   const wildcardCount = state.subscriptions.filter((sub) => sub.discover_all).length;
@@ -563,15 +1366,16 @@ function renderOverview() {
         href: '#/subscriptions',
       }),
       statCard({
-        label: '服务同步',
-        value: `${syncedCount}/${allServices.length}`,
-        meta: errorCount
-          ? `${errorCount} 个异常 · ${pendingCount} 个待同步`
-          : `${pendingCount} 个待同步 · 点击查看详情`,
-        iconName: 'activity',
-        tone: errorCount ? 'red' : 'amber',
-        href: '#/subscriptions',
-        alert: errorCount > 0,
+        label: '数据一致性',
+        value: consistency.consistencyRate === null ? '—' : `${consistency.consistencyRate}%`,
+        meta:
+          consistency.comparable === 0
+            ? `等待首次对账 · 异常 ${consistency.error}`
+            : `一致 ${consistency.consistent} · 不一致 ${consistency.diff} · 异常 ${consistency.error}`,
+        iconName: 'check',
+        tone: consistency.diff || consistency.error ? 'red' : 'green',
+        href: '#/monitor',
+        alert: consistency.diff > 0 || consistency.error > 0 || consistency.stale > 0,
       }),
     ),
   );
@@ -703,6 +1507,30 @@ function collectIssues(statusItems) {
       issues.push({ level: 'error', title: `订阅 ${sub.name} 状态获取失败`, desc: status.error, sub: sub.name });
     }
     for (const svc of status.services || []) {
+      const analysis = analyzeService(sub, svc);
+      if (analysis.kind === 'diff') {
+        issues.push({
+          level: 'error',
+          title: `${sub.name} / ${svc.service} 期望与实际 Targets 不一致`,
+          desc: diffSummary(analysis),
+          sub: sub.name,
+        });
+      } else if (analysis.stale) {
+        issues.push({
+          level: 'warning',
+          title: `${sub.name} / ${svc.service} 数据可能滞后`,
+          desc: `超过 ${analysis.staleThresholdSec}s 未成功对账（最近成功 ${formatTime(svc.last_success_at)}）`,
+          sub: sub.name,
+        });
+      }
+      if ((svc.pending_writes || 0) > 0) {
+        issues.push({
+          level: 'warning',
+          title: `${sub.name} / ${svc.service} 存在待写变更`,
+          desc: `${svc.pending_writes} 项变更等待写入 Kong（只读集群或写入受限）`,
+          sub: sub.name,
+        });
+      }
       if (svc.state === 'error') {
         issues.push({
           level: 'error',
@@ -768,11 +1596,22 @@ function renderOverviewSubscriptions(statusItems) {
         const overall = status?.state || 'pending';
         const services = status?.services || [];
         const synced = services.filter((svc) => svc.state === 'synced').length;
+        const consistency = summarizeConsistency(
+          services.map((svc) => ({ svc, analysis: analyzeService(sub, svc) })),
+        );
         return h(
           'div',
           { class: 'cell-content' },
           badge(overall),
-          h('div', { class: 'cell-sub' }, services.length ? `${synced}/${services.length} 个服务已同步` : '暂无服务'),
+          h(
+            'div',
+            { class: 'cell-sub' },
+            services.length
+              ? `${synced}/${services.length} 个服务已同步${
+                  consistency.comparable ? ` · ${consistency.diff ? `不一致 ${consistency.diff}` : '数据一致'}` : ''
+                }`
+              : '暂无服务',
+          ),
         );
       },
     },
@@ -1617,6 +2456,9 @@ function renderSubscriptions() {
         }
         const services = status.services || [];
         const synced = services.filter((svc) => svc.state === 'synced').length;
+        const consistency = summarizeConsistency(
+          services.map((svc) => ({ svc, analysis: analyzeService(sub, svc) })),
+        );
         return h(
           'div',
           { class: 'cell-content' },
@@ -1624,7 +2466,11 @@ function renderSubscriptions() {
           h(
             'div',
             { class: 'cell-sub' },
-            services.length ? `${synced}/${services.length} 个服务已同步` : status.error || '暂无服务',
+            services.length
+              ? `${synced}/${services.length} 个服务已同步${
+                  consistency.comparable ? ` · ${consistency.diff ? `不一致 ${consistency.diff}` : '数据一致'}` : ''
+                }`
+              : status.error || '暂无服务',
           ),
         );
       },
@@ -2125,6 +2971,20 @@ function renderSubscriptionDetail(sub, status, reload) {
   const services = status.services || [];
   const disabled = sub ? sub.enabled === false : false;
   const subscriptionName = sub?.name || status.name;
+  const analyses = services.map((svc) => ({
+    svc,
+    analysis: analyzeService(sub || { registry: null }, svc, pollIntervalFor(sub)),
+  }));
+  const consistency = summarizeConsistency(analyses);
+  const overallKind = consistency.diff
+    ? 'diff'
+    : consistency.error
+      ? 'error'
+      : consistency.pending
+        ? 'pending'
+        : consistency.consistent
+          ? 'consistent'
+          : 'disabled';
   const afterSync = () => {
     reload(false);
     refreshRoute({ spinner: false });
@@ -2170,6 +3030,26 @@ function renderSubscriptionDetail(sub, status, reload) {
       ),
     );
   }
+  if (services.length) {
+    nodes.push(
+      h(
+        'div',
+        { class: 'subscription-meta-chips' },
+        h(
+          'span',
+          { class: 'inline-meta' },
+          consistencyBadge({ kind: overallKind }),
+          h(
+            'span',
+            { class: 'cell-sub' },
+            `一致 ${consistency.consistent}/${consistency.comparable} · 不一致 ${consistency.diff}${
+              consistency.stale ? ` · 滞后 ${consistency.stale}` : ''
+            } · 期望 ${consistency.desiredTargets} / 实际 ${consistency.actualTargets} 个 target`,
+          ),
+        ),
+      ),
+    );
+  }
   if (status.error && !services.length) {
     nodes.push(errorBlock(status.error, null, '状态获取失败'));
   }
@@ -2192,14 +3072,14 @@ function renderSubscriptionDetail(sub, status, reload) {
       h(
         'div',
         { class: 'service-grid' },
-        services.map((svc) => renderServiceCard(subscriptionName, sub, svc, reload, afterSync)),
+        analyses.map(({ svc, analysis }) => renderServiceCard(subscriptionName, sub, svc, analysis, reload, afterSync)),
       ),
     );
   }
   return h('div', { class: 'stack' }, ...nodes);
 }
 
-function renderServiceCard(subscriptionName, sub, svc, reload, afterSync) {
+function renderServiceCard(subscriptionName, sub, svc, analysis, reload, afterSync) {
   const disabled = sub ? sub.enabled === false : false;
   const name = subscriptionName;
   const reasonRow = svc.reason ? h('div', { class: 'cell-sub' }, `原因：${reasonLabel(svc.reason)}（${svc.reason}）`) : null;
@@ -2211,6 +3091,13 @@ function renderServiceCard(subscriptionName, sub, svc, reload, afterSync) {
         h('div', { class: 'error-block-body' }, svc.error),
       )
     : null;
+  const consistencyNode = h(
+    'div',
+    { class: `consistency-note consistency-${analysis.kind}` },
+    consistencyBadge(analysis),
+    h('span', {}, consistencyDescription({ svc, analysis })),
+    analysis.stale ? h('span', { class: 'tag tag-warn' }, '可能滞后') : null,
+  );
   return h(
     'article',
     { class: 'service-card' },
@@ -2227,6 +3114,7 @@ function renderServiceCard(subscriptionName, sub, svc, reload, afterSync) {
         'div',
         { class: 'service-actions' },
         badge(svc.state),
+        consistencyBadge(analysis),
         syncButton({
           name,
           services: [svc.service],
@@ -2238,6 +3126,7 @@ function renderServiceCard(subscriptionName, sub, svc, reload, afterSync) {
     ),
     reasonRow,
     errorNode,
+    consistencyNode,
     h(
       'div',
       { class: 'service-meta' },

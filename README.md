@@ -9,7 +9,7 @@
 - Nacos：1.x、2.x、3.x 同时接入。2.x/3.x 默认用官方 Java 客户端接收「变了」的信号，实例列表每次用 HTTP 现拉；1.x 只有 HTTP 轮询；也可显式指定 `transport=poll`。
 - 参考 Higress Nacos 服务注册能力：支持 `services: "*"` 通配符自动发现（分页服务列表、过滤 `consumers:`、动态增删服务、Nacos 3.x admin 服务列表）、注册中心级 `vport` 虚拟端口（默认 + 按服务/upstream 覆盖）、实例 metadata 过滤（忽略 `register-resource=mcp-bridge` 的 MCP 资源）；详见 [docs/higress-nacos-parity.md](docs/higress-nacos-parity.md)。
 - 管理 API：Kong 集群、Nacos 注册中心、订阅的增删改查，状态查询，手动触发对账；`X-API-Key` 鉴权。
-- Web 控制台：浏览器打开 `http://<host>:8080/`，输入 `NKS_API_KEY` 即可可视化管理 Kong 集群、Nacos 注册中心（含 VPort）、订阅与目标状态；支持期望/实际 Targets 查看、手动同步、响应式布局，原生静态资源无外部 CDN 依赖。
+- Web 控制台：浏览器打开 `http://<host>:8080/`，输入 `NKS_API_KEY` 即可可视化管理 Kong 集群、Nacos 注册中心（含 VPort）、订阅与目标状态；支持同步观测（数据一致率、期望/实际 Targets 差异、滞后检测、Prometheus 指标、自动刷新）、手动同步、响应式布局，原生静态资源无外部 CDN 依赖。
 - 存储：SQLite（WAL）+ 编号 SQL 迁移脚本，配置都在一个文件里，备份即恢复。
 - 可靠性：拉不到 Nacos/Kong 时不动 Kong；空结果先 5 秒复查，再按 `empty_grace_sec`（默认 300 秒，0 立即摘，-1 永不摘）摘除；失败按 1/2/4/8/16/30 秒退避；Kong 401/403 停写 60 秒；同一服务连续 5 轮写入记漂移告警。
 - 可观测性：统一状态接口 + `/actuator/health` + `/actuator/prometheus` 指标；结构化 JSON 日志（默认 ECS，可切换）。
@@ -126,6 +126,7 @@ curl -sS -H 'X-API-Key: dev-key' http://127.0.0.1:8080/api/v1/subscriptions/demo
 启动后浏览器访问 `http://<host>:8080/`（端口由 `NKS_LISTEN` / `NKS_PORT` 决定），输入服务端配置的 `NKS_API_KEY` 解锁：
 
 - **总览**：Kong 集群 / 注册中心 / 订阅 / 服务同步指标、需要关注的错误与空结果、订阅状态概览；
+- **同步观测**：自动刷新（5/10/30 秒或关闭）、数据一致率、期望与实际 Targets 逐项比对（缺失/多余/权重不一致）、数据滞后检测（超过 `poll_interval_sec × 3` 且至少 30 秒未成功对账）、待写变更统计、一致性筛选（全部/数据不一致/可能滞后/异常与待处理），以及 Prometheus 关键指标摘要（`nks_targets`、`nks_subscription_synced`、`nks_reconcile_total`、`nks_service_state`、`nks_last_success_timestamp`）；支持单服务触发同步与订阅详情抽屉；
 - **Kong 集群**：新增/编辑/删除、连通性与版本检测、挂载订阅状态；认证只填 Header 名与凭据环境变量/文件名，不保存真实密钥；
 - **Nacos 注册中心**：新增/编辑/删除、版本/传输方式/Context Path/凭据配置、Higress 风格 VPort（默认端口 + 按服务/upstream 覆盖）、连通性与挂载订阅状态；
 - **订阅**：新增/编辑/删除、显式服务列表或自定义 upstream 映射、通配符 `*` 自动发现、空宽限、`adopt_existing`、高级 upstream 配置（algorithm/hash/healthchecks）；

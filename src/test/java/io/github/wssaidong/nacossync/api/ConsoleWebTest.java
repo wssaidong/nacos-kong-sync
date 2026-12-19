@@ -89,4 +89,27 @@ class ConsoleWebTest {
         mockMvc.perform(get("/api/v1/subscriptions").header(ApiKeyFilter.API_KEY_HEADER, KEY))
                 .andExpect(status().isOk());
     }
+
+    @Test
+    void consoleIncludesSyncMonitoringAndPrometheusView() throws Exception {
+        mockMvc.perform(get("/index.html"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("#/monitor")))
+                .andExpect(content().string(containsString("data-route=\"monitor\"")));
+        mockMvc.perform(get("/assets/app.js"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("renderMonitor")))
+                .andExpect(content().string(containsString("analyzeService")))
+                .andExpect(content().string(containsString("parsePrometheusMetrics")))
+                .andExpect(content().string(containsString("nks_targets")))
+                .andExpect(content().string(containsString("autoRefreshTimer")));
+        mockMvc.perform(get("/assets/api.js"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("/actuator/prometheus")));
+        mockMvc.perform(get("/assets/styles.css"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString(".metric-grid")))
+                .andExpect(content().string(containsString(".filter-chip")))
+                .andExpect(content().string(containsString(".tag-warn")));
+    }
 }

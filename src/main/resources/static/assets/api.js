@@ -88,6 +88,30 @@ async function request(path, { method = 'GET', body, notifyUnauthorized = true }
   return json ? json.data : undefined;
 }
 
+async function requestText(path) {
+  const headers = {};
+  if (currentKey) {
+    headers['X-API-Key'] = currentKey;
+  }
+  let response;
+  try {
+    response = await fetch(path, { headers });
+  } catch {
+    throw new ApiError(0, '无法连接 nacos-kong-sync 服务，请检查网络或服务状态');
+  }
+  if (response.status === 401) {
+    const error = new ApiError(401, 'API Key 无效，或服务端未配置 NKS_API_KEY', 401);
+    if (unauthorizedHandler) {
+      unauthorizedHandler(error);
+    }
+    throw error;
+  }
+  if (!response.ok) {
+    throw new ApiError(response.status, `请求失败（HTTP ${response.status}）`);
+  }
+  return response.text();
+}
+
 function resourcePath(resource, name, suffix = '') {
   return `/api/v1/${resource}/${encodeURIComponent(name)}${suffix}`;
 }
@@ -114,6 +138,7 @@ export const api = {
     const body = services && services.length ? { services } : undefined;
     return request(resourcePath('subscriptions', name, '/sync'), { method: 'POST', body });
   },
+  getPrometheusText: () => requestText('/actuator/prometheus'),
 };
 
 export async function verifyApiKey(key) {
