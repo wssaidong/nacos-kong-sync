@@ -3,7 +3,7 @@
 ## 开发环境
 
 - JDK 21、Maven Wrapper（`./mvnw`）。
-- 可选：VS Code Dev Containers（`.devcontainer/`）或 `docker compose -f compose/docker-compose.yml up -d` 启动本地 Nacos/Kong。
+- 可选：VS Code Dev Containers（`.devcontainer/`，或 `devcontainer up --workspace-folder .`）或 `docker compose -f compose/docker-compose.yml up -d` 启动本地 Nacos/Kong。`.devcontainer` 默认配置了基础镜像/apt/Maven/DinD 镜像加速，容器内可直接运行 Docker 与 Testcontainers。
 
 ## 质量门禁
 
@@ -18,6 +18,13 @@
 
 ```bash
 ./mvnw -Pit verify
+```
+
+在 Dev Container 内运行完整 E2E：
+
+```bash
+devcontainer up --workspace-folder .
+devcontainer exec --workspace-folder . ./mvnw -B -ntp -Pit verify
 ```
 
 这组测试会启动 PostgreSQL、Kong 3.9.2/3.0.1、Nacos 2.5.5/3.3.1 容器，覆盖 `FullStackE2EIT` 与 `RestartE2EIT` 的全部端到端场景；开发时可用 `-Pit -Dit.excludes=none -Dtest=FullStackE2EIT#<method> test` 只跑单个场景。

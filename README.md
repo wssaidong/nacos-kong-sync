@@ -52,7 +52,7 @@ Java 21 · Spring Boot 4.2 · Maven 3.9（Wrapper）· SQLite（spring-jdbc）·
 
 ## 快速开始
 
-要求：JDK 21、Maven Wrapper（仓库自带 `./mvnw`）。本地联调 Nacos/Kong 可用 Docker Compose；需要 `.devcontainer` 时用 VS Code / Dev Containers 打开仓库即可。
+要求：JDK 21、Maven Wrapper（仓库自带 `./mvnw`）。本地联调 Nacos/Kong 可用 Docker Compose；需要 `.devcontainer` 时用 VS Code / Dev Containers 打开仓库，或执行 `devcontainer up --workspace-folder .`。
 
 ```bash
 # 构建、测试、格式/静态检查、覆盖率门禁
@@ -160,7 +160,7 @@ curl -sS -H 'X-API-Key: dev-key' http://127.0.0.1:8080/api/v1/subscriptions/demo
 - 单元测试用假实现覆盖对账状态机、空宽限、退避、重试、冲突恢复、凭据缺失、只读等分支。
 - 管理 API 测试用 MockWebServer 模拟 Kong/Nacos，覆盖 CRUD、鉴权、错误码、归属冲突与端到端同步链路。
 - `-Pit` profile 用 Testcontainers 启动真实 PostgreSQL、Kong 3.9.2 / 3.0.1、Nacos 2.5.5 与 Nacos 3.3.1(开启鉴权),运行 `FullStackE2EIT`、`RestartE2EIT` 与 `HigressFeaturesE2EIT`:覆盖设计第 14 节端到端场景 1–17(多集群/多注册中心隔离、实例注册/注销/权重、冲突与接管、空宽限三档、全不健康与保护阈值、停用/删除保留 Kong 实体、Nacos/Kong 网络故障隔离与恢复、Kong 数据面真实流量、版本矩阵、Nacos 2.x/3.x 轮询与 gRPC 推送通道)、组件重启后从 SQLite 恢复订阅并立即对账,以及 Higress 风格能力(通配符自动发现、VPort 虚拟端口、`mcp-bridge` 资源过滤)。
-- `.devcontainer/devcontainer.json` 提供 Java 21 + Maven + Docker-in-Docker + GitHub CLI 开发环境。
+- `.devcontainer/` 提供 OpenJDK 21（Ubuntu apt）+ Maven Wrapper + Docker-in-Docker + GitHub CLI 开发环境，并默认启用镜像加速：基础镜像使用 `mcr.m.daocloud.io/devcontainers/base:ubuntu-24.04`（可通过 `Dockerfile` 的 `BASE_IMAGE` 覆盖）、apt 使用阿里云 Ubuntu 镜像、Maven Wrapper 与依赖使用阿里云 public 镜像（`MVNW_REPOURL` + `maven-settings.xml`）、DinD 容器内 Docker 配置 DaoCloud/1ms.run registry mirrors，便于在容器内快速拉起 Kong/Nacos/PostgreSQL 跑 E2E。命令行用法：`devcontainer up --workspace-folder .` 启动，`devcontainer exec --workspace-folder . ./mvnw -B -ntp -Pit verify` 在容器内跑完整 E2E。
 
 ### 项目结构
 

@@ -1,17 +1,27 @@
 {
   "name": "nacos-kong-sync",
-  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+  "build": {
+    "dockerfile": "Dockerfile"
+  },
   "features": {
-    "ghcr.io/devcontainers/features/java:1": {
-      "version": "21",
-      "jdkDistro": "temurin",
-      "installMaven": true
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {
+      "dockerDashComposeVersion": "none",
+      "installDockerBuildx": false
     },
-    "ghcr.io/devcontainers/features/docker-in-docker:2": {},
-    "ghcr.io/devcontainers/features/github-cli:1": {}
+    "ghcr.io/devcontainers/features/github-cli:1": {
+      "installDirectlyFromGitHubRelease": false
+    }
   },
   "postCreateCommand": "./mvnw -B -ntp -DskipTests package",
-  "forwardPorts": [8080, 8000, 8001, 8848, 9848, 18848, 19848],
+  "forwardPorts": [
+    8080,
+    8000,
+    8001,
+    8848,
+    9848,
+    18848,
+    19848
+  ],
   "customizations": {
     "vscode": {
       "extensions": [
@@ -23,7 +33,9 @@
     }
   },
   "containerEnv": {
-    "NKS_API_KEY": "dev-local-key"
+    "NKS_API_KEY": "dev-local-key",
+    "JAVA_HOME": "/opt/java-home",
+    "MVNW_REPOURL": "https://maven.aliyun.com/repository/public"
   },
   "remoteUser": "vscode"
 }
