@@ -1,9 +1,6 @@
 package io.github.wssaidong.nacossync.naming;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
+import cn.hutool.crypto.digest.DigestUtil;
 import java.util.Locale;
 
 /**
@@ -113,13 +110,7 @@ public final class UpstreamNaming {
     }
 
     private static String shortHash(String raw) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] bytes = digest.digest(raw.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(bytes).substring(0, HASH_LENGTH);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 unavailable", e);
-        }
+        return DigestUtil.sha256Hex(raw).substring(0, HASH_LENGTH);
     }
 
     private static void append(StringBuilder name, String segment) {

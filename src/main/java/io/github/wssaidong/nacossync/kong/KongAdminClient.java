@@ -1,5 +1,6 @@
 package io.github.wssaidong.nacossync.kong;
 
+import cn.hutool.core.util.URLUtil;
 import io.github.wssaidong.nacossync.domain.KongCluster;
 import io.github.wssaidong.nacossync.domain.Target;
 import io.github.wssaidong.nacossync.domain.UpstreamConfig;
@@ -348,7 +349,7 @@ public class KongAdminClient implements KongGateway {
     }
 
     private static String segment(String value) {
-        return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
+        return URLUtil.encodeAll(value);
     }
 
     private static String encodeQuery(String value) {

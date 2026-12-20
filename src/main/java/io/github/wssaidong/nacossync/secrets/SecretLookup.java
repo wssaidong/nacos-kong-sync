@@ -1,12 +1,12 @@
 package io.github.wssaidong.nacossync.secrets;
 
+import cn.hutool.core.util.ReUtil;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.function.Supplier;
-import java.util.regex.Pattern;
 
 /**
  * 凭据读取(设计第 6 节):先找同名环境变量,再找凭据目录(NKS_SECRET_DIR)下的同名文件。
@@ -16,7 +16,7 @@ public final class SecretLookup {
 
     private final Function<String, String> env;
     private final Supplier<String> secretDir;
-    private static final Pattern SAFE_NAME = Pattern.compile("[A-Za-z0-9._-]+");
+    private static final String SAFE_NAME = "[A-Za-z0-9._-]+";
 
     public SecretLookup() {
         this(System::getenv, () -> System.getenv("NKS_SECRET_DIR"));
@@ -57,6 +57,6 @@ public final class SecretLookup {
     }
 
     private static boolean isSafeName(String name) {
-        return SAFE_NAME.matcher(name).matches() && !name.contains("..");
+        return ReUtil.isMatch(SAFE_NAME, name) && !name.contains("..");
     }
 }

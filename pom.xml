@@ -20,6 +20,7 @@
   <properties>
     <java.version>21</java.version>
     <nacos-client.version>2.5.5</nacos-client.version>
+    <hutool.version>5.8.38</hutool.version>
     <sqlite-jdbc.version>3.53.4.0</sqlite-jdbc.version>
     <testcontainers.version>1.21.4</testcontainers.version>
     <mockwebserver.version>4.12.0</mockwebserver.version>
@@ -58,6 +59,16 @@
       <groupId>com.alibaba.nacos</groupId>
       <artifactId>nacos-client</artifactId>
       <version>${nacos-client.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>cn.hutool</groupId>
+      <artifactId>hutool-core</artifactId>
+      <version>${hutool.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>cn.hutool</groupId>
+      <artifactId>hutool-crypto</artifactId>
+      <version>${hutool.version}</version>
     </dependency>
 
     <dependency>

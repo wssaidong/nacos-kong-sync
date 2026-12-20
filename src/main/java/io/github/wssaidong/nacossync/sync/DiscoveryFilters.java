@@ -1,5 +1,6 @@
 package io.github.wssaidong.nacossync.sync;
 
+import cn.hutool.core.util.StrUtil;
 import io.github.wssaidong.nacossync.domain.Instance;
 
 /**
@@ -10,7 +11,7 @@ final class DiscoveryFilters {
     private DiscoveryFilters() {}
 
     static boolean shouldDiscover(String service) {
-        return service != null && !service.isBlank() && !service.startsWith("consumers:");
+        return StrUtil.isNotBlank(service) && !service.startsWith("consumers:");
     }
 
     static boolean isMcpBridgeResource(Instance instance) {
