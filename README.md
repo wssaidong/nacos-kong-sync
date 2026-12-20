@@ -1,35 +1,39 @@
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 # nacos-kong-sync
 
-把 Nacos 上的服务实例同步成 Kong 的 Upstream 和 Targets。独立运行、自带管理 API 与 SQLite 存储，一个实例集中管理多个 Kong 集群。
+Syncs Nacos service instances into Kong Upstreams and Targets. Runs standalone with a built-in admin API and SQLite storage; a single deployment centrally manages multiple Kong clusters.
 
-## 功能
+Nacos is a service registry and Kong is an API gateway. As instances scale up and down in Nacos, Kong's load-balancing state does not follow on its own — without a tool like this, someone would have to maintain Kong targets by hand. nacos-kong-sync closes that gap: it watches the instances registered in Nacos and applies them to Kong as Upstream/Target entries, so traffic through Kong always lands on instances that are currently registered. Only Upstreams and Targets are written — Services and Routes remain managed by your existing workflow.
 
-- 只写 Upstream 和 Targets，Service、Route 仍由原流程管理。
-- Kong：第一批支持 3.x（登记时探测版本，非 3.x 拒绝并返回 422），实例下线用 `DELETE`。
-- Nacos：1.x、2.x、3.x 同时接入。2.x/3.x 默认用官方 Java 客户端接收「变了」的信号，实例列表每次用 HTTP 现拉；1.x 只有 HTTP 轮询；也可显式指定 `transport=poll`。
-- 参考 Higress Nacos 服务注册能力：支持 `services: "*"` 通配符自动发现（分页服务列表、过滤 `consumers:`、动态增删服务、Nacos 3.x admin 服务列表）、注册中心级 `vport` 虚拟端口（默认 + 按服务/upstream 覆盖）、实例 metadata 过滤（忽略 `register-resource=mcp-bridge` 的 MCP 资源）；详见 [docs/higress-nacos-parity.md](docs/higress-nacos-parity.md)。
-- 管理 API：Kong 集群、Nacos 注册中心、订阅的增删改查，状态查询，手动触发对账；`X-API-Key` 鉴权。
-- Web 控制台：浏览器打开 `http://<host>:8080/`，输入 `NKS_API_KEY` 即可可视化管理 Kong 集群、Nacos 注册中心（含 VPort）、订阅与目标状态；支持同步观测（数据一致率、期望/实际 Targets 差异、滞后检测、Prometheus 指标、自动刷新）、手动同步、响应式布局，原生静态资源无外部 CDN 依赖。
-- 存储：SQLite（WAL）+ 编号 SQL 迁移脚本，配置都在一个文件里，备份即恢复。
-- 可靠性：拉不到 Nacos/Kong 时不动 Kong；空结果先 5 秒复查，再按 `empty_grace_sec`（默认 300 秒，0 立即摘，-1 永不摘）摘除；失败按 1/2/4/8/16/30 秒退避；Kong 401/403 停写 60 秒；同一服务连续 5 轮写入记漂移告警。
-- 可观测性：统一状态接口 + `/actuator/health` + `/actuator/prometheus` 指标；结构化 JSON 日志（默认 ECS，可切换）。
-- 组件挂了不影响流量：Kong 保留最后一刻的 targets。
+## Features
 
-## 架构
+- Writes only Upstreams and Targets; Services and Routes stay managed by your existing flow.
+- Kong: 3.x first (the version is probed at registration time; non-3.x is rejected with `422`); instances going offline are removed with `DELETE`.
+- Nacos: 1.x, 2.x and 3.x supported side by side. On 2.x/3.x the official Java client receives change notifications, while the instance list is re-fetched over HTTP each time; 1.x is HTTP polling only; `transport=poll` can also be set explicitly.
+- Modeled on Higress's Nacos service-registration capabilities: supports `services: "*"` wildcard auto-discovery (paginated service list, `consumers:` filtering, dynamic service add/remove, Nacos 3.x admin service list), registry-level `vport` virtual ports (default plus per-service/upstream overrides), and instance metadata filtering (MCP resources with `register-resource=mcp-bridge` are ignored); see [docs/higress-nacos-parity.md](docs/higress-nacos-parity.md).
+- Admin API: CRUD for Kong clusters, Nacos registries, and subscriptions; status queries; manual reconciliation trigger; authenticated with `X-API-Key`.
+- Web console: open `http://<host>:8080/` and enter the `NKS_API_KEY` to visually manage Kong clusters, Nacos registries (including VPort), subscriptions, and target status; supports sync observability (data-consistency rate, expected/actual target diffs, staleness detection, Prometheus metrics, auto refresh), manual sync, responsive layout, and native static assets without external CDN dependencies.
+- Storage: SQLite (WAL) + numbered SQL migration scripts; all state in one file — backing it up is the recovery.
+- Reliability: when Nacos/Kong cannot be reached, Kong is left untouched; empty results get a 5-second recheck, then removal follows `empty_grace_sec` (default 300s, `0` removes immediately, `-1` never removes); failures back off 1/2/4/8/16/30 seconds; Kong 401/403 pauses writes to Kong for 60 seconds; five consecutive write rounds with drift on the same service raise a drift alert.
+- Observability: unified status endpoint + `/actuator/health` + `/actuator/prometheus` metrics; structured JSON logs (ECS by default, switchable).
+- Fail-safe: if this component goes down, traffic is unaffected — Kong keeps the targets from the last successful sync.
+
+## Architecture
 
 ```mermaid
 flowchart LR
-  Admin["管理端 / 运维"] -->|"X-API-Key"| Api["管理 API<br/>api/"]
-  Browser["浏览器<br/>Web 控制台"] -->|"公开静态资源"| Console["static/<br/>Web 控制台"]
+  Admin["Admin / Ops"] -->|"X-API-Key"| Api["Admin API<br/>api/"]
+  Browser["Browser<br/>Web console"] -->|"public static assets"| Console["static/<br/>Web console"]
   Browser -->|"X-API-Key /api/v1/*"| Api
-  Console -.->|"调用同源 API"| Api
-  Prom["Prometheus"] -->|"抓取指标"| Act["Actuator<br/>/actuator/health · /prometheus"]
+  Console -.->|"calls the same-origin API"| Api
+  Prom["Prometheus"] -->|"scrapes metrics"| Act["Actuator<br/>/actuator/health · /prometheus"]
 
   subgraph NKS["nacos-kong-sync"]
-    Api --> Store["store/<br/>SQLite WAL + 迁移"]
+    Api --> Store["store/<br/>SQLite WAL + migrations"]
     Api --> Mgr["manager/<br/>SubscriptionManager"]
-    Mgr --> Eng["sync/<br/>SyncEngine 对账状态机"]
-    Eng --> Reg["registry/<br/>Nacos HTTP 拉取 + gRPC 通知"]
+    Mgr --> Eng["sync/<br/>SyncEngine reconciliation state machine"]
+    Eng --> Reg["registry/<br/>Nacos HTTP fetch + gRPC notifications"]
     Eng --> KongClient["kong/<br/>KongAdminClient"]
     Eng --> Metrics["metrics/<br/>Micrometer"]
     Api --> Act
@@ -38,31 +42,31 @@ flowchart LR
   Store --> DB[("SQLite nks.db")]
   Reg --> Nacos["Nacos 1.x / 2.x / 3.x"]
   KongClient --> Kong["Kong 3.x Admin API"]
-  KongClient --> KongData["Kong Proxy / 数据面"]
-  KongData --> Backend["业务后端实例"]
-  Secret["NKS_SECRET_DIR / 环境变量"] -.-> Reg
+  KongClient --> KongData["Kong Proxy / data plane"]
+  KongData --> Backend["Backend service instances"]
+  Secret["NKS_SECRET_DIR / env vars"] -.-> Reg
   Secret -.-> KongClient
 ```
 
-完整的总体架构、模块依赖、对账流程、管理面/故障隔离时序、Higress 自动发现流程、部署拓扑与 SQLite ER 图见 [docs/architecture.md](docs/architecture.md)。
+For the full architecture overview, module dependencies, reconciliation flow, management-plane / fault-isolation sequence diagrams, Higress-style auto-discovery flow, deployment topology, and the SQLite ER diagram, see [docs/architecture.md](docs/architecture.md).
 
-## 技术栈
+## Tech Stack
 
-Java 21 · Spring Boot 4.2 · Maven 3.9（Wrapper）· SQLite（spring-jdbc）· Micrometer · JUnit 5 · MockWebServer · Testcontainers 依赖 · Spotless + Checkstyle + JaCoCo
+Java 21 · Spring Boot 4.2 · Maven 3.9 (Wrapper) · SQLite (spring-jdbc) · Micrometer · JUnit 5 · MockWebServer · Testcontainers · Spotless + Checkstyle + JaCoCo
 
-## 快速开始
+## Quick Start
 
-要求：JDK 21、Maven Wrapper（仓库自带 `./mvnw`）。本地联调 Nacos/Kong 可用 Docker Compose；需要 `.devcontainer` 时用 VS Code / Dev Containers 打开仓库，或执行 `devcontainer up --workspace-folder .`。
+Requirements: JDK 21 and the Maven Wrapper (`./mvnw` is included in the repo). For local Nacos/Kong integration testing, Docker Compose is available; to use `.devcontainer`, open the repo in VS Code / Dev Containers, or run `devcontainer up --workspace-folder .`.
 
 ```bash
-# 构建、测试、格式/静态检查、覆盖率门禁
+# Build, test, run format/static checks, and the coverage gate
 ./mvnw verify
 
-# 启动(默认 :8080;必须先设置 NKS_API_KEY,否则除健康检查外一律 401)
+# Start (default :8080; NKS_API_KEY must be set, otherwise everything except health checks returns 401)
 NKS_API_KEY=dev-key NKS_DATA_DIR=./data ./mvnw spring-boot:run
 ```
 
-Docker：
+Docker:
 
 ```bash
 docker build -t nacos-kong-sync:local .
@@ -73,120 +77,121 @@ docker run --rm -p 8080:8080 \
   nacos-kong-sync:local
 ```
 
-本地 Nacos 2.5.5 / 3.3.1 与 Kong 3.9.2（DB-backed）+ PostgreSQL：
+Local Nacos 2.5.5 / 3.3.1 and Kong 3.9.2 (DB-backed) + PostgreSQL:
 
 ```bash
 docker compose -f compose/docker-compose.yml up -d
-# 带上本组件一起起:
+# Bring this component up together:
 docker compose -f compose/docker-compose.yml --profile app up -d --build
 ```
 
-所有 compose 账号、口令、token 都是本地一次性占位值，不要用于生产。
+All compose accounts, passwords, and tokens are one-off local placeholders — do not use them in production.
 
-### 环境变量
+### Environment Variables
 
-| 变量 | 默认值 | 说明 |
+| Variable | Default | Description |
 | --- | --- | --- |
-| `NKS_API_KEY` | 空 | 必填。管理 API 与 `/actuator/prometheus` 的 `X-API-Key` 值；也可放在 `NKS_SECRET_DIR/NKS_API_KEY` 文件 |
-| `NKS_LISTEN` | `8080` | 监听端口，支持 `8080` 或 `:8080` |
-| `NKS_PORT` | `8080` | `NKS_LISTEN` 未设置时的回退端口配置 |
-| `NKS_DATA_DIR` | `./data` | SQLite 文件与 nacos-client 缓存目录 |
-| `NKS_SECRET_DIR` | 空 | 凭据目录；Kong/Nacos 配置里只存文件名（`secret_env`），读取顺序为环境变量 → 该目录文件 |
-| `NKS_LOG_LEVEL` | `INFO` | 日志级别 |
-| `NKS_LOG_FORMAT` | `ecs` | 结构化日志格式：`ecs` / `logstash` / `gelf` |
-| `NKS_LIST_TTL_SEC` | `60` | 预留的列表缓存 TTL 配置 |
+| `NKS_API_KEY` | empty | Required. The `X-API-Key` value for the admin API and `/actuator/prometheus`; can also be placed in a `NKS_SECRET_DIR/NKS_API_KEY` file |
+| `NKS_LISTEN` | `8080` | Listen port; supports `8080` or `:8080` |
+| `NKS_PORT` | `8080` | Fallback port configuration used when `NKS_LISTEN` is not set |
+| `NKS_DATA_DIR` | `./data` | SQLite file and nacos-client cache directory |
+| `NKS_SECRET_DIR` | empty | Credentials directory; Kong/Nacos config stores only file names (`secret_env`); read order: environment variables → files in this directory |
+| `NKS_LOG_LEVEL` | `INFO` | Log level |
+| `NKS_LOG_FORMAT` | `ecs` | Structured log format: `ecs` / `logstash` / `gelf` |
+| `NKS_LIST_TTL_SEC` | `60` | Reserved list-cache TTL setting |
 
-### 第一次使用
+### First Use
 
 ```bash
-# 1. 登记 Kong 集群(新增时会连 Admin API 探测版本)
+# 1. Register a Kong cluster (the Admin API is probed for its version on create)
 curl -sS -X POST http://127.0.0.1:8080/api/v1/kong-clusters \
   -H 'X-API-Key: dev-key' -H 'Content-Type: application/json' \
   -d '{"name":"kong-local","admin_url":"http://127.0.0.1:8001"}'
 
-# 2. 登记 Nacos 注册中心(新增时会探测版本并用真实查询验凭据)
+# 2. Register a Nacos registry (version is probed and credentials verified with a real query on create)
 curl -sS -X POST http://127.0.0.1:8080/api/v1/registries \
   -H 'X-API-Key: dev-key' -H 'Content-Type: application/json' \
   -d '{"name":"nacos-local","addresses":["127.0.0.1:8848"],"transport":"poll"}'
 
-# 3. 新增订阅(默认 upstream 名 nacos.<registry>.<namespace>.<service>)
+# 3. Create a subscription (default upstream name: nacos.<registry>.<namespace>.<service>)
 curl -sS -X POST http://127.0.0.1:8080/api/v1/subscriptions \
   -H 'X-API-Key: dev-key' -H 'Content-Type: application/json' \
   -d '{"name":"demo","kong_cluster":"kong-local","registry":"nacos-local","services":["demo-svc"]}'
 
-# 4. 查看状态
+# 4. Check status
 curl -sS -H 'X-API-Key: dev-key' http://127.0.0.1:8080/api/v1/subscriptions/demo/status
 ```
 
-完整接口、错误码与返回示例见 [docs/api.md](docs/api.md)，OpenAPI 定义见 [docs/openapi.yaml](docs/openapi.yaml)。
+For the full endpoint reference, error codes, and response examples, see [docs/api.md](docs/api.md); the OpenAPI definition is in [docs/openapi.yaml](docs/openapi.yaml).
 
+## Web Console
 
-## Web 控制台
+After startup, open `http://<host>:8080/` in a browser (the port is set by `NKS_LISTEN` / `NKS_PORT`), and unlock with the `NKS_API_KEY` configured on the server:
 
-启动后浏览器访问 `http://<host>:8080/`（端口由 `NKS_LISTEN` / `NKS_PORT` 决定），输入服务端配置的 `NKS_API_KEY` 解锁：
+- **Overview**: Kong cluster / registry / subscription / per-service sync metrics, the errors and empty results that need attention, and a subscription status overview;
+- **Sync observability**: auto refresh (5/10/30 seconds or off), data-consistency rate, expected vs. actual target diffing (missing / extra / weight mismatch), staleness detection (more than `poll_interval_sec × 3` with no successful reconciliation for at least 30 seconds), pending-write statistics, consistency filters (all / data inconsistent / possibly stale / errors and pending), plus a Prometheus key-metrics summary (`nks_targets`, `nks_subscription_synced`, `nks_reconcile_total`, `nks_service_state`, `nks_last_success_timestamp`); supports per-service manual sync and a subscription detail drawer;
+- **Kong clusters**: create/edit/delete, connectivity and version detection, mounted subscription status; authentication takes only a header name and a credential env-var/file name — real secrets are never saved;
+- **Nacos registries**: create/edit/delete, version/transport/context-path/credential configuration, Higress-style VPort (default port plus per-service/upstream overrides), connectivity and mounted subscription status;
+- **Subscriptions**: create/edit/delete, explicit service list or custom upstream mapping, wildcard `*` auto-discovery, empty-result grace, `adopt_existing`, advanced upstream config (algorithm/hash/healthchecks);
+- **Sync details**: per-service status, reason, error, last success time, expected/actual targets (including Kong target id and weight); manual sync can be triggered per service or for all;
+- **Security**: the console page and `/assets/*` are publicly hosted but contain no secrets; all `/api/v1/*` still require `X-API-Key`. The API key is kept in `sessionStorage` by default (current tab session); checking "Remember" stores it in local `localStorage`; "Lock console" clears it at any time;
+- **No build dependencies**: pages use native HTML/CSS/ES Modules, with no external fonts/CDN — usable offline or on intranets, and adapts to desktop and mobile layouts.
 
-- **总览**：Kong 集群 / 注册中心 / 订阅 / 服务同步指标、需要关注的错误与空结果、订阅状态概览；
-- **同步观测**：自动刷新（5/10/30 秒或关闭）、数据一致率、期望与实际 Targets 逐项比对（缺失/多余/权重不一致）、数据滞后检测（超过 `poll_interval_sec × 3` 且至少 30 秒未成功对账）、待写变更统计、一致性筛选（全部/数据不一致/可能滞后/异常与待处理），以及 Prometheus 关键指标摘要（`nks_targets`、`nks_subscription_synced`、`nks_reconcile_total`、`nks_service_state`、`nks_last_success_timestamp`）；支持单服务触发同步与订阅详情抽屉；
-- **Kong 集群**：新增/编辑/删除、连通性与版本检测、挂载订阅状态；认证只填 Header 名与凭据环境变量/文件名，不保存真实密钥；
-- **Nacos 注册中心**：新增/编辑/删除、版本/传输方式/Context Path/凭据配置、Higress 风格 VPort（默认端口 + 按服务/upstream 覆盖）、连通性与挂载订阅状态；
-- **订阅**：新增/编辑/删除、显式服务列表或自定义 upstream 映射、通配符 `*` 自动发现、空宽限、`adopt_existing`、高级 upstream 配置（algorithm/hash/healthchecks）；
-- **同步详情**：每个服务的状态、原因、错误、最近成功时间、期望/实际 Targets（含 Kong target id 与权重），支持单服务/全部手动触发同步；
-- **安全**：控制台静态页面与 `/assets/*` 公开托管但不含任何密钥；所有 `/api/v1/*` 仍要求 `X-API-Key`。API Key 默认只保存在 `sessionStorage`（当前标签页会话），勾选“记住”后保存在本机 `localStorage`，可随时“锁定控制台”清除；
-- **无构建依赖**：页面使用原生 HTML/CSS/ES Module，无外部字体/CDN 依赖，可直接离线或内网使用，并适配桌面与移动端布局。
+Console source lives in `src/main/resources/static/` (`index.html`, `assets/app.js`, `assets/api.js`, `assets/ui.js`, `assets/styles.css`, `favicon.svg`). The API key is only sent to this service as the `X-API-Key` request header; it never appears in the page HTML or logs.
 
-控制台源码位于 `src/main/resources/static/`（`index.html`、`assets/app.js`、`assets/api.js`、`assets/ui.js`、`assets/styles.css`、`favicon.svg`）。API Key 只会通过请求头 `X-API-Key` 发给本服务，不会写入页面 HTML 或日志。
+## Documentation
 
-## 文档
+Most of the linked documents are currently written in Chinese.
 
-- 设计开工依据：[docs/design.md](docs/design.md)
-- 完整参考版：[docs/design-full-2026-11-30.md](docs/design-full-2026-11-30.md)
-- 源码核对事实：[docs/verified-facts.md](docs/verified-facts.md)
-- 实测/证据：[docs/evidence/](docs/evidence/)、[probes/](probes/)
-- 管理 API：[docs/api.md](docs/api.md)、[docs/openapi.yaml](docs/openapi.yaml)
-- Higress Nacos 能力对照：[docs/higress-nacos-parity.md](docs/higress-nacos-parity.md)
-- 架构图（Mermaid）：[docs/architecture.md](docs/architecture.md)
-- 贡献指南：[CONTRIBUTING.md](CONTRIBUTING.md)
-- 安全策略：[SECURITY.md](SECURITY.md)
-- 变更记录：[CHANGELOG.md](CHANGELOG.md)
+- Design kickoff doc: [docs/design.md](docs/design.md)
+- Full reference version: [docs/design-full-2026-11-30.md](docs/design-full-2026-11-30.md)
+- Source-verified facts: [docs/verified-facts.md](docs/verified-facts.md)
+- Measurements/evidence: [docs/evidence/](docs/evidence/), [probes/](probes/)
+- Admin API: [docs/api.md](docs/api.md), [docs/openapi.yaml](docs/openapi.yaml)
+- Higress Nacos capability comparison: [docs/higress-nacos-parity.md](docs/higress-nacos-parity.md)
+- Architecture diagrams (Mermaid): [docs/architecture.md](docs/architecture.md)
+- Contributing guide: [CONTRIBUTING.md](CONTRIBUTING.md)
+- Security policy: [SECURITY.md](SECURITY.md)
+- Changelog: [CHANGELOG.md](CHANGELOG.md)
 
-## 开发与测试
+## Development and Testing
 
 ```bash
-./mvnw verify                  # 编译 + 单元/集成测试 + Spotless + Checkstyle + JaCoCo(≥80%)
-./mvnw -Pit verify             # 额外跑真实容器完整 E2E(需要 Docker)
-./mvnw spotless:apply          # 应用 Palantir Java 格式与导入排序
+./mvnw verify                  # Build + unit/integration tests + Spotless + Checkstyle + JaCoCo (≥80%)
+./mvnw -Pit verify             # Additionally run full E2E with real containers (requires Docker)
+./mvnw spotless:apply          # Apply Palantir Java format and import ordering
 ```
 
-- 单元测试用假实现覆盖对账状态机、空宽限、退避、重试、冲突恢复、凭据缺失、只读等分支。
-- 管理 API 测试用 MockWebServer 模拟 Kong/Nacos，覆盖 CRUD、鉴权、错误码、归属冲突与端到端同步链路。
-- `-Pit` profile 用 Testcontainers 启动真实 PostgreSQL、Kong 3.9.2 / 3.0.1、Nacos 2.5.5 与 Nacos 3.3.1(开启鉴权),运行 `FullStackE2EIT`、`RestartE2EIT` 与 `HigressFeaturesE2EIT`:覆盖设计第 14 节端到端场景 1–17(多集群/多注册中心隔离、实例注册/注销/权重、冲突与接管、空宽限三档、全不健康与保护阈值、停用/删除保留 Kong 实体、Nacos/Kong 网络故障隔离与恢复、Kong 数据面真实流量、版本矩阵、Nacos 2.x/3.x 轮询与 gRPC 推送通道)、组件重启后从 SQLite 恢复订阅并立即对账,以及 Higress 风格能力(通配符自动发现、VPort 虚拟端口、`mcp-bridge` 资源过滤)。
-- `.devcontainer/` 提供 OpenJDK 21（Ubuntu apt）+ Maven Wrapper + Docker-in-Docker + GitHub CLI 开发环境，并默认启用镜像加速：基础镜像使用 `mcr.m.daocloud.io/devcontainers/base:ubuntu-24.04`（可通过 `Dockerfile` 的 `BASE_IMAGE` 覆盖）、apt 使用阿里云 Ubuntu 镜像、Maven Wrapper 与依赖使用阿里云 public 镜像（`MVNW_REPOURL` + `maven-settings.xml`）、DinD 容器内 Docker 配置 DaoCloud/1ms.run registry mirrors，便于在容器内快速拉起 Kong/Nacos/PostgreSQL 跑 E2E。命令行用法：`devcontainer up --workspace-folder .` 启动，`devcontainer exec --workspace-folder . ./mvnw -B -ntp -Pit verify` 在容器内跑完整 E2E。
+- Unit tests use fakes to cover the reconciliation state machine, empty-result grace, backoff, retry, conflict recovery, missing credentials, and read-only branches.
+- Admin API tests use MockWebServer to stand in for Kong/Nacos, covering CRUD, auth, error codes, ownership conflicts, and the end-to-end sync path.
+- The `-Pit` profile starts real PostgreSQL, Kong 3.9.2 / 3.0.1, Nacos 2.5.5 and Nacos 3.3.1 (auth enabled) via Testcontainers and runs `FullStackE2EIT`, `RestartE2EIT` and `HigressFeaturesE2EIT`: covering end-to-end scenarios 1–17 from design section 14 (multi-cluster / multi-registry isolation, instance registration/deregistration/weight changes, conflict and adoption, the three tiers of empty-result grace, all-unhealthy and protection threshold, stop/delete keeps Kong entities, Nacos/Kong network-fault isolation and recovery, real traffic through the Kong data plane, version matrix, Nacos 2.x/3.x polling and gRPC push channels), plus component restart restoring subscriptions from SQLite with immediate reconciliation, and Higress-style features (wildcard auto-discovery, VPort virtual ports, `mcp-bridge` resource filtering).
+- `.devcontainer/` provides an OpenJDK 21 (Ubuntu apt) + Maven Wrapper + Docker-in-Docker + GitHub CLI dev environment, with mirror acceleration enabled by default: the base image is `mcr.m.daocloud.io/devcontainers/base:ubuntu-24.04` (overridable via the `Dockerfile`'s `BASE_IMAGE` arg), apt uses Aliyun Ubuntu mirrors, Maven Wrapper and dependencies use the Aliyun public mirror (`MVNW_REPOURL` + `maven-settings.xml`), and the DinD container's Docker is configured with DaoCloud/1ms.run registry mirrors — handy for quickly bringing up Kong/Nacos/PostgreSQL in-container for E2E. CLI usage: `devcontainer up --workspace-folder .` to start; `devcontainer exec --workspace-folder . ./mvnw -B -ntp -Pit verify` to run the full E2E inside the container.
 
-### 项目结构
+### Project Structure
 
 ```
 src/main/java/io/github/wssaidong/nacossync/
-  api/        管理 API 控制器、请求/响应模型、校验、API Key 过滤、审计日志、全局异常
-  config/     配置属性、数据目录准备、端口与共享 bean
-  domain/     KongCluster、Registry、Subscription、ServiceRef、Instance、Target、UpstreamConfig、UpstreamInfo
-  store/      SQLite 仓储、编号 SQL 迁移器(SchemaMigrator)
-  manager/    SubscriptionManager 生命周期、SyncEngineFactory
-  sync/       SyncEngine 对账状态机、InstanceSource/KongGateway 接口、地址归一化
-  registry/   Nacos HTTP 实例源、版本探测、凭据解析、nacos-client 通知封装
-  kong/       Kong Admin API 客户端(分页/重试/并发/鉴权冷却)
-  naming/     upstream 命名与合法性校验
-  secrets/    环境变量/凭据目录读取
-  net/        出站 HTTP 客户端(TLS 校验策略)
-  metrics/    Micrometer 指标
-src/main/resources/db/migration/  编号 SQL 迁移脚本
-src/main/resources/static/        Web 控制台静态资源(index.html、assets/*、favicon.svg)
-src/test/java/                     单元测试与 MockWebServer 集成测试
-compose/                           本地 Nacos/Kong PostgreSQL 联调环境
-.devcontainer/                     Dev Container 配置
-docs/                              设计、API、证据文档
-probes/                            第一阶段实测探针(独立 Maven 模块,不参与生产构建)
+  api/        admin API controllers, request/response models, validation, API key filter, audit logging, global exception handling
+  config/     configuration properties, data-directory preparation, port and shared beans
+  domain/     KongCluster, Registry, Subscription, ServiceRef, Instance, Target, UpstreamConfig, UpstreamInfo
+  store/      SQLite repositories, numbered SQL migrator (SchemaMigrator)
+  manager/    SubscriptionManager lifecycle, SyncEngineFactory
+  sync/       SyncEngine reconciliation state machine, InstanceSource/KongGateway interfaces, address normalization
+  registry/   Nacos HTTP instance source, version probing, credential resolution, nacos-client notification wrapper
+  kong/       Kong Admin API client (pagination/retry/concurrency/auth cooldown)
+  naming/     upstream naming and validity checks
+  secrets/    environment-variable / credential-directory reading
+  net/        outbound HTTP client (TLS verification policy)
+  metrics/    Micrometer metrics
+src/main/resources/db/migration/  numbered SQL migration scripts
+src/main/resources/static/        web console static assets (index.html, assets/*, favicon.svg)
+src/test/java/                     unit tests and MockWebServer integration tests
+compose/                           local Nacos/Kong/PostgreSQL integration environment
+.devcontainer/                     dev container configuration
+docs/                              design, API, and evidence documents
+probes/                            stage-1 measurement probes (standalone Maven module, not part of the production build)
 ```
 
-## 许可
+## License
 
-Apache-2.0，见 [LICENSE](LICENSE)。仓库里只放通用代码，不放任何集群地址、账号或内部域名。
+Apache-2.0, see [LICENSE](LICENSE). The repository contains only generic code — no cluster addresses, accounts, or internal domain names.
