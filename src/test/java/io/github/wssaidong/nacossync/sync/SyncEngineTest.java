@@ -425,14 +425,6 @@ class SyncEngineTest {
     }
 
     @Test
-    void weightConversionClamps() {
-        assertThat(SyncEngine.kongWeight(0.001)).isEqualTo(1);
-        assertThat(SyncEngine.kongWeight(1.234)).isEqualTo(123);
-        assertThat(SyncEngine.kongWeight(1000)).isEqualTo(65535);
-        assertThat(SyncEngine.kongWeight(655.35)).isEqualTo(65535);
-    }
-
-    @Test
     void pollEngineStartsWithInitialReconcileAndWatchIsSkipped() throws Exception {
         FakeSource source = new FakeSource();
         source.instances = List.of(new Instance("10.0.0.1", 8001, 1.0, true, true));

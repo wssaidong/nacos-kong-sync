@@ -2,6 +2,7 @@ package io.github.wssaidong.nacossync.store;
 
 import io.github.wssaidong.nacossync.domain.ServiceRef;
 import io.github.wssaidong.nacossync.domain.Subscription;
+import io.github.wssaidong.nacossync.domain.SyncPolicy;
 import io.github.wssaidong.nacossync.domain.UpstreamConfig;
 import io.github.wssaidong.nacossync.json.JsonCodec;
 import java.util.ArrayList;
@@ -78,7 +79,7 @@ public class SubscriptionRepository {
     @Transactional
     public void insert(Subscription subscription, Map<String, String> resolvedUpstreams) {
         jdbc.update(
-                "INSERT INTO subscriptions(name, kong_cluster, registry, namespace, group_name, services, adopt_existing, upstream_config, empty_grace_sec, enabled, discover_all) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO subscriptions(name, kong_cluster, registry, namespace, group_name, services, adopt_existing, upstream_config, empty_grace_sec, enabled, discover_all, sync_policy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 subscription.name(),
                 subscription.kongCluster(),
                 subscription.registry(),
@@ -89,14 +90,15 @@ public class SubscriptionRepository {
                 JsonCodec.write(subscription.upstreamConfig()),
                 subscription.emptyGraceSec(),
                 subscription.enabled() ? 1 : 0,
-                subscription.discoverAll() ? 1 : 0);
+                subscription.discoverAll() ? 1 : 0,
+                JsonCodec.write(subscription.syncPolicy()));
         replaceResolvedServices(subscription, resolvedUpstreams);
     }
 
     @Transactional
     public void update(Subscription subscription, Map<String, String> resolvedUpstreams) {
         jdbc.update(
-                "UPDATE subscriptions SET group_name = ?, services = ?, adopt_existing = ?, upstream_config = ?, empty_grace_sec = ?, enabled = ?, discover_all = ?, updated_at = datetime('now') WHERE name = ?",
+                "UPDATE subscriptions SET group_name = ?, services = ?, adopt_existing = ?, upstream_config = ?, empty_grace_sec = ?, enabled = ?, discover_all = ?, sync_policy = ?, updated_at = datetime('now') WHERE name = ?",
                 subscription.group(),
                 JsonCodec.write(subscription.services()),
                 subscription.adoptExisting() ? 1 : 0,
@@ -104,6 +106,7 @@ public class SubscriptionRepository {
                 subscription.emptyGraceSec(),
                 subscription.enabled() ? 1 : 0,
                 subscription.discoverAll() ? 1 : 0,
+                JsonCodec.write(subscription.syncPolicy()),
                 subscription.name());
         replaceResolvedServices(subscription, resolvedUpstreams);
     }
@@ -150,6 +153,7 @@ public class SubscriptionRepository {
     private static Subscription mapRow(java.sql.ResultSet rs) throws java.sql.SQLException {
         List<ServiceRef> services = JsonCodec.read(rs.getString("services"), new TypeReference<List<ServiceRef>>() {});
         UpstreamConfig upstreamConfig = JsonCodec.read(rs.getString("upstream_config"), UpstreamConfig.class);
+        SyncPolicy syncPolicy = JsonCodec.read(rs.getString("sync_policy"), SyncPolicy.class);
         return new Subscription(
                 rs.getString("name"),
                 rs.getString("kong_cluster"),
@@ -161,6 +165,7 @@ public class SubscriptionRepository {
                 upstreamConfig == null ? UpstreamConfig.EMPTY : upstreamConfig,
                 rs.getInt("empty_grace_sec"),
                 rs.getInt("enabled") == 1,
-                rs.getInt("discover_all") == 1);
+                rs.getInt("discover_all") == 1,
+                syncPolicy == null ? SyncPolicy.DEFAULT : syncPolicy);
     }
 }

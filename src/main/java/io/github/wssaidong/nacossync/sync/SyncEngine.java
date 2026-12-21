@@ -15,7 +15,6 @@ import io.github.wssaidong.nacossync.registry.NacosCredentialsMissingException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -329,7 +328,8 @@ public class SyncEngine implements AutoCloseable {
 
     private void reconcileLocked(ServiceRuntime runtime, long now) {
         List<Instance> raw = source.listInstances(runtime.service);
-        Desired desired = computeDesired(raw, runtime.service, runtime.upstream);
+        DesiredCalculator.Desired desired =
+                DesiredCalculator.compute(raw, runtime.service, runtime.upstream, subscription, registry);
         runtime.desired = desired.targets();
         if (desired.weights().isEmpty()) {
             handleEmpty(runtime, desired.reason(), now);
@@ -366,14 +366,15 @@ public class SyncEngine implements AutoCloseable {
         publishMetrics(runtime);
     }
 
-    private Map<String, Target> loadActual(ServiceRuntime runtime, Desired desired) {
+    private Map<String, Target> loadActual(ServiceRuntime runtime, DesiredCalculator.Desired desired) {
         if (!desired.weights().isEmpty()) {
             gateway.ensureUpstream(runtime.upstream, subscription.upstreamConfig(), subscription.name());
         }
         return gateway.listTargets(runtime.upstream);
     }
 
-    private void markSynced(ServiceRuntime runtime, Desired desired, Map<String, Target> actual, ServiceState state) {
+    private void markSynced(
+            ServiceRuntime runtime, DesiredCalculator.Desired desired, Map<String, Target> actual, ServiceState state) {
         runtime.state = state;
         if (state == ServiceState.SYNCED) {
             runtime.reason = null;
@@ -462,7 +463,7 @@ public class SyncEngine implements AutoCloseable {
         touchSuccess(runtime);
     }
 
-    private boolean applyDiff(ServiceRuntime runtime, Desired desired, Map<String, Target> actual) {
+    private boolean applyDiff(ServiceRuntime runtime, DesiredCalculator.Desired desired, Map<String, Target> actual) {
         boolean wrote = addAndPatch(runtime, desired, actual);
         for (Map.Entry<String, Target> entry : new ArrayList<>(actual.entrySet())) {
             if (!desired.weights().containsKey(entry.getKey())) {
@@ -472,7 +473,7 @@ public class SyncEngine implements AutoCloseable {
         return wrote;
     }
 
-    private boolean addAndPatch(ServiceRuntime runtime, Desired desired, Map<String, Target> actual) {
+    private boolean addAndPatch(ServiceRuntime runtime, DesiredCalculator.Desired desired, Map<String, Target> actual) {
         boolean wrote = false;
         for (Map.Entry<String, Integer> wanted : desired.weights().entrySet()) {
             Target existing = actual.get(wanted.getKey());
@@ -636,61 +637,6 @@ public class SyncEngine implements AutoCloseable {
         return count;
     }
 
-    private Desired computeDesired(List<Instance> raw, String service, String upstream) {
-        Map<String, Integer> weights = new LinkedHashMap<>();
-        int vportPort = registry.vport().resolvePort(service, upstream);
-        boolean anyHealthy = false;
-        boolean anyCandidate = false;
-        for (Instance instance : raw) {
-            if (DiscoveryFilters.isMcpBridgeResource(instance)) {
-                continue;
-            }
-            anyCandidate = true;
-            if (!instance.healthy()) {
-                continue;
-            }
-            anyHealthy = true;
-            int port = vportPort > 0 ? vportPort : instance.port();
-            if (!instance.enabled()
-                    || instance.weight() <= 0
-                    || port <= 0
-                    || instance.ip() == null
-                    || instance.ip().isBlank()) {
-                continue;
-            }
-            String address = TargetAddresses.of(instance.ip(), port);
-            int weight = kongWeight(instance.weight());
-            weights.merge(address, weight, Math::max);
-        }
-        if (!weights.isEmpty()) {
-            List<DesiredTarget> targets = new ArrayList<>();
-            weights.forEach((target, weight) -> targets.add(new DesiredTarget(target, weight)));
-            return new Desired(weights, targets, null);
-        }
-        String reason;
-        if (raw.isEmpty()) {
-            reason = "no_instances";
-        } else if (!anyCandidate) {
-            reason = "all_filtered";
-        } else if (!anyHealthy) {
-            reason = "all_unhealthy";
-        } else {
-            reason = "all_disabled";
-        }
-        return new Desired(weights, List.of(), reason);
-    }
-
-    static int kongWeight(double nacosWeight) {
-        long scaled = Math.round(nacosWeight * 100.0);
-        if (scaled < 1) {
-            return 1;
-        }
-        if (scaled > 65535) {
-            return 65535;
-        }
-        return (int) scaled;
-    }
-
     private List<ActualTarget> toActual(Map<String, Target> actual) {
         List<ActualTarget> list = new ArrayList<>();
         actual.forEach((address, target) -> list.add(new ActualTarget(target.id(), address, target.weight())));
@@ -756,8 +702,6 @@ public class SyncEngine implements AutoCloseable {
             workers.shutdownNow();
         }
     }
-
-    private record Desired(Map<String, Integer> weights, List<DesiredTarget> targets, String reason) {}
 
     private final class ServiceRuntime {
         private final String service;

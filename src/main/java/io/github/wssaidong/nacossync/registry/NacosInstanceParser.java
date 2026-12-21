@@ -66,6 +66,7 @@ final class NacosInstanceParser {
                 weight,
                 node.path("healthy").asBoolean(true),
                 node.path("enabled").asBoolean(true),
+                node.path("clusterName").asText(null),
                 metadata(node));
     }
 

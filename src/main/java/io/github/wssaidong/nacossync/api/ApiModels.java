@@ -1,9 +1,12 @@
 package io.github.wssaidong.nacossync.api;
 
+import io.github.wssaidong.nacossync.domain.InstanceFilter;
 import io.github.wssaidong.nacossync.domain.KongCluster;
 import io.github.wssaidong.nacossync.domain.Registry;
 import io.github.wssaidong.nacossync.domain.ServiceRef;
 import io.github.wssaidong.nacossync.domain.Subscription;
+import io.github.wssaidong.nacossync.domain.SyncPolicy;
+import io.github.wssaidong.nacossync.domain.TargetTagRule;
 import io.github.wssaidong.nacossync.domain.UpstreamConfig;
 import io.github.wssaidong.nacossync.domain.Vport;
 import io.github.wssaidong.nacossync.sync.SubscriptionStatus;
@@ -84,6 +87,75 @@ public final class ApiModels {
         }
     }
 
+    public record InstanceFilterView(
+            Map<String, String> metadataInclude,
+            Map<String, String> metadataExclude,
+            List<String> clustersInclude,
+            List<String> clustersExclude) {
+
+        public InstanceFilter toDomain() {
+            validateMetadata(metadataInclude, "filters.metadata_include");
+            validateMetadata(metadataExclude, "filters.metadata_exclude");
+            return new InstanceFilter(metadataInclude, metadataExclude, clustersInclude, clustersExclude);
+        }
+
+        private static void validateMetadata(Map<String, String> metadata, String field) {
+            if (metadata == null) {
+                return;
+            }
+            for (Map.Entry<String, String> entry : metadata.entrySet()) {
+                if (entry.getKey() == null || entry.getKey().isBlank()) {
+                    throw ApiException.badRequest(field + " must not contain blank metadata keys");
+                }
+            }
+        }
+    }
+
+    public record TargetTagRuleView(Map<String, String> fromMetadata, List<String> fixed) {
+
+        public TargetTagRule toDomain() {
+            if (fromMetadata != null) {
+                for (Map.Entry<String, String> entry : fromMetadata.entrySet()) {
+                    if (entry.getKey() == null || entry.getKey().isBlank()) {
+                        throw ApiException.badRequest("target_tags.from_metadata must not contain blank keys");
+                    }
+                }
+            }
+            if (fixed != null) {
+                for (String tag : fixed) {
+                    if (tag == null || tag.isBlank()) {
+                        throw ApiException.badRequest("target_tags.fixed must not contain blank tags");
+                    }
+                }
+            }
+            return new TargetTagRule(fromMetadata, fixed);
+        }
+    }
+
+    public record SyncPolicyView(
+            String weightStrategy,
+            Double fixedWeight,
+            InstanceFilterView filters,
+            TargetTagRuleView targetTags,
+            Integer drainSec,
+            Boolean reconcileUpstreamConfig) {
+
+        public SyncPolicy toDomain() {
+            try {
+                return new SyncPolicy(
+                                weightStrategy,
+                                fixedWeight,
+                                filters == null ? null : filters.toDomain(),
+                                targetTags == null ? null : targetTags.toDomain(),
+                                drainSec,
+                                reconcileUpstreamConfig)
+                        .validated();
+            } catch (IllegalArgumentException e) {
+                throw ApiException.badRequest(e.getMessage());
+            }
+        }
+    }
+
     public record SubscriptionRequest(
             String name,
             String kongCluster,
@@ -94,7 +166,8 @@ public final class ApiModels {
             Boolean adoptExisting,
             UpstreamConfigView upstreamConfig,
             Integer emptyGraceSec,
-            Boolean enabled) {
+            Boolean enabled,
+            SyncPolicyView syncPolicy) {
 
         public boolean isWildcard() {
             if (services == null || services.isNull()) {
@@ -214,7 +287,8 @@ public final class ApiModels {
             UpstreamConfig upstreamConfig,
             int emptyGraceSec,
             boolean enabled,
-            boolean discoverAll) {
+            boolean discoverAll,
+            SyncPolicy syncPolicy) {
 
         public static SubscriptionView from(Subscription subscription, Map<String, String> resolved) {
             List<ServiceRefView> services = new java.util.ArrayList<>();
@@ -232,7 +306,8 @@ public final class ApiModels {
                     subscription.upstreamConfig(),
                     subscription.emptyGraceSec(),
                     subscription.enabled(),
-                    subscription.discoverAll());
+                    subscription.discoverAll(),
+                    subscription.syncPolicy());
         }
     }
 

@@ -8,6 +8,7 @@ import io.github.wssaidong.nacossync.domain.KongCluster;
 import io.github.wssaidong.nacossync.domain.Registry;
 import io.github.wssaidong.nacossync.domain.ServiceRef;
 import io.github.wssaidong.nacossync.domain.Subscription;
+import io.github.wssaidong.nacossync.domain.SyncPolicy;
 import io.github.wssaidong.nacossync.domain.UpstreamConfig;
 import io.github.wssaidong.nacossync.domain.UpstreamInfo;
 import io.github.wssaidong.nacossync.kong.KongAdminClient;
@@ -174,6 +175,9 @@ public class SubscriptionService {
             throw ApiException.badRequest("empty_grace_sec must be -1 or >= 0");
         }
         boolean enabled = request.enabled() != null ? request.enabled() : (existing == null || existing.enabled());
+        SyncPolicy syncPolicy = request.syncPolicy() != null
+                ? request.syncPolicy().toDomain()
+                : (existing == null ? SyncPolicy.DEFAULT : existing.syncPolicy());
         return new Subscription(
                 name,
                 identity.kongCluster(),
@@ -185,7 +189,8 @@ public class SubscriptionService {
                 upstreamConfig == null ? UpstreamConfig.EMPTY : upstreamConfig,
                 emptyGraceSec,
                 enabled,
-                plan.discoverAll());
+                plan.discoverAll(),
+                syncPolicy);
     }
 
     private static Identity resolveIdentity(SubscriptionRequest request, Subscription existing) {

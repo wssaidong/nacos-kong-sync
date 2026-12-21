@@ -16,10 +16,39 @@ public record Subscription(
         UpstreamConfig upstreamConfig,
         int emptyGraceSec,
         boolean enabled,
-        boolean discoverAll) {
+        boolean discoverAll,
+        SyncPolicy syncPolicy) {
 
     public Subscription {
         services = List.copyOf(services);
+        syncPolicy = syncPolicy == null ? SyncPolicy.DEFAULT : syncPolicy;
+    }
+
+    public Subscription(
+            String name,
+            String kongCluster,
+            String registry,
+            String namespace,
+            String group,
+            List<ServiceRef> services,
+            boolean adoptExisting,
+            UpstreamConfig upstreamConfig,
+            int emptyGraceSec,
+            boolean enabled,
+            boolean discoverAll) {
+        this(
+                name,
+                kongCluster,
+                registry,
+                namespace,
+                group,
+                services,
+                adoptExisting,
+                upstreamConfig,
+                emptyGraceSec,
+                enabled,
+                discoverAll,
+                SyncPolicy.DEFAULT);
     }
 
     public Subscription(

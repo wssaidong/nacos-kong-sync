@@ -47,7 +47,8 @@ class StorePersistenceTest {
     @Test
     void migrationIsIdempotentAndUsesWal() {
         migrator.migrate();
-        assertThat(migrator.appliedFilenames()).containsExactly("V1__init.sql", "V2__add_discover_all.sql");
+        assertThat(migrator.appliedFilenames())
+                .containsExactly("V1__init.sql", "V2__add_discover_all.sql", "V3__add_sync_policy.sql");
         String mode = jdbc.queryForObject("PRAGMA journal_mode", String.class);
         assertThat(mode).isEqualToIgnoringCase("wal");
     }
