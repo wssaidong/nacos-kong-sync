@@ -13,6 +13,7 @@ import io.github.wssaidong.nacossync.registry.NacosInstanceSource;
 import io.github.wssaidong.nacossync.registry.NacosRequestException;
 import io.github.wssaidong.nacossync.registry.RegistryVersionDetector;
 import io.github.wssaidong.nacossync.secrets.SecretLookup;
+import io.github.wssaidong.nacossync.source.HttpInstanceSource;
 import io.github.wssaidong.nacossync.store.RegistryRepository;
 import io.github.wssaidong.nacossync.store.SubscriptionRepository;
 import java.util.List;
@@ -58,7 +59,7 @@ public class RegistryService {
             throw ApiException.conflict("registry [" + name + "] already exists");
         }
         Registry candidate = toRegistry(name, request, null);
-        Registry detected = detectAndVerify(candidate);
+        Registry detected = resolve(candidate);
         repository.insert(detected);
         audit.log("create_registry", name, "ok");
         return RegistryView.from(detected);
@@ -71,7 +72,7 @@ public class RegistryService {
             throw ApiException.badRequest("registry name cannot be changed");
         }
         Registry candidate = toRegistry(name, request, existing);
-        Registry detected = detectAndVerify(candidate);
+        Registry detected = resolve(candidate);
         repository.update(detected);
         manager.reloadForRegistry(name);
         audit.log("update_registry", name, "ok");
@@ -88,20 +89,42 @@ public class RegistryService {
         audit.log("delete_registry", name, "ok");
     }
 
+    /** webhook 实例变更通知(issue 13):对该注册中心的所有订阅按服务触发对账。 */
+    public ApiModels.TriggeredView notify(String name, ApiModels.RegistryNotifyRequest request) {
+        find(name);
+        List<String> requested = request == null || request.services() == null ? List.of() : request.services();
+        List<String> triggered = new java.util.ArrayList<>();
+        for (io.github.wssaidong.nacossync.domain.Subscription subscription : subscriptions.findByRegistry(name)) {
+            triggered.addAll(manager.triggerSync(subscription.name(), requested));
+        }
+        audit.log("registry_notify", name, "ok");
+        return new ApiModels.TriggeredView(triggered.stream().distinct().toList());
+    }
+
     public RegistryStatusView status(String name) {
         Registry registry = find(name);
         boolean connected = true;
         String error = null;
         String version = registry.version();
-        try {
-            String detected = new RegistryVersionDetector().detect(registry);
-            version = registry.version() == null ? detected : registry.version();
-        } catch (NacosRequestException e) {
-            connected = false;
-            error = e.getMessage();
+        if (registry.isHttpSource()) {
+            try (HttpInstanceSource source = new HttpInstanceSource(registry)) {
+                source.listServices();
+            } catch (NacosRequestException e) {
+                connected = false;
+                error = e.getMessage();
+            }
+        } else {
+            try {
+                String detected = new RegistryVersionDetector().detect(registry);
+                version = registry.version() == null ? detected : registry.version();
+            } catch (NacosRequestException e) {
+                connected = false;
+                error = e.getMessage();
+            }
         }
         return new RegistryStatusView(
                 name,
+                registry.type(),
                 connected,
                 version,
                 registry.transport().name().toLowerCase(Locale.ROOT),
@@ -117,44 +140,45 @@ public class RegistryService {
                 .orElseThrow(() -> ApiException.notFound("registry [" + name + "] not found"));
     }
 
+    private static <T> T pick(T requested, T existing, T fallback) {
+        return requested != null ? requested : (existing == null ? fallback : existing);
+    }
+
     private static Registry toRegistry(String name, RegistryRequest request, Registry existing) {
-        List<String> addresses = Validators.addresses(
-                request.addresses() == null && existing != null ? existing.addresses() : request.addresses());
-        String username = normalizeOptional(
-                request.username() == null && existing != null ? existing.username() : request.username());
+        String type = resolveType(request.type(), existing);
+        List<String> addresses =
+                Validators.addresses(pick(request.addresses(), existing == null ? null : existing.addresses(), null));
+        String username =
+                normalizeOptional(pick(request.username(), existing == null ? null : existing.username(), null));
         String secretEnv = normalizeSecretName(
-                request.secretEnv() == null && existing != null ? existing.secretEnv() : request.secretEnv(),
-                "secret_env");
+                pick(request.secretEnv(), existing == null ? null : existing.secretEnv(), null), "secret_env");
         if ((username == null) != (secretEnv == null)) {
             throw ApiException.badRequest("username and secret_env must be both set or both empty");
         }
-        Integer pollIntervalSec = request.pollIntervalSec() != null
-                ? request.pollIntervalSec()
-                : (existing == null ? 10 : existing.pollIntervalSec());
+        Integer pollIntervalSec =
+                pick(request.pollIntervalSec(), existing == null ? null : existing.pollIntervalSec(), 10);
         if (pollIntervalSec < 1 || pollIntervalSec > 3600) {
             throw ApiException.badRequest("poll_interval_sec must be between 1 and 3600");
         }
-        Integer timeout = request.effectiveTimeoutSec() != null
-                ? request.effectiveTimeoutSec()
-                : (existing == null ? null : existing.timeoutSec());
-        Boolean tls = request.effectiveTlsInsecureSkipVerify() != null
-                ? request.effectiveTlsInsecureSkipVerify()
-                : (existing == null ? null : existing.tlsInsecureSkipVerify());
-        String version = request.version() != null
-                ? Validators.version(request.version())
-                : (existing == null ? null : existing.version());
-        String transportText = request.transport() != null
-                ? Validators.transport(request.transport())
-                : (existing == null ? "auto" : existing.transport().name().toLowerCase(Locale.ROOT));
+        Integer timeout = pick(request.effectiveTimeoutSec(), existing == null ? null : existing.timeoutSec(), null);
+        Boolean tls = pick(
+                request.effectiveTlsInsecureSkipVerify(),
+                existing == null ? null : existing.tlsInsecureSkipVerify(),
+                null);
+        String version = pick(request.version(), existing == null ? null : existing.version(), null);
+        version = version == null ? null : Validators.version(version);
+        String transportText = Validators.transport(pick(
+                request.transport(),
+                existing == null ? null : existing.transport().name().toLowerCase(Locale.ROOT),
+                "auto"));
         String contextPath = Validators.contextPath(
-                request.effectiveContextPath() != null
-                        ? request.effectiveContextPath()
-                        : (existing == null ? null : existing.contextPath()));
+                pick(request.effectiveContextPath(), existing == null ? null : existing.contextPath(), null));
         Vport vport = request.vport() != null
                 ? request.vport().toDomain()
                 : (existing == null ? Vport.NONE : existing.vport());
         return new Registry(
                 name,
+                type,
                 addresses,
                 version,
                 RegistryTransport.valueOf(transportText.toUpperCase(Locale.ROOT)),
@@ -165,6 +189,26 @@ public class RegistryService {
                 Validators.timeoutSec(timeout, 10),
                 Boolean.TRUE.equals(tls),
                 vport);
+    }
+
+    static final List<String> REGISTRY_TYPES = List.of("nacos", "http");
+
+    private static String resolveType(String requested, Registry existing) {
+        String type = requested != null
+                ? requested.trim().toLowerCase(Locale.ROOT)
+                : (existing == null ? "nacos" : existing.type());
+        if (!REGISTRY_TYPES.contains(type)) {
+            throw ApiException.badRequest("type must be one of " + REGISTRY_TYPES);
+        }
+        return type;
+    }
+
+    /** nacos 走版本探测与凭据校验;http 来源只需探测 /services 可达(issue 13)。 */
+    private Registry resolve(Registry candidate) {
+        if (candidate.isHttpSource()) {
+            return candidate;
+        }
+        return detectAndVerify(candidate);
     }
 
     private Registry detectAndVerify(Registry candidate) {
@@ -203,6 +247,7 @@ public class RegistryService {
     private static Registry withVersion(Registry registry, String version) {
         return new Registry(
                 registry.name(),
+                registry.type(),
                 registry.addresses(),
                 version,
                 registry.transport(),

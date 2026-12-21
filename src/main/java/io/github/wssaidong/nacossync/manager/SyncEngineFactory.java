@@ -11,6 +11,7 @@ import io.github.wssaidong.nacossync.registry.NacosInstanceSource;
 import io.github.wssaidong.nacossync.registry.NacosNotifier;
 import io.github.wssaidong.nacossync.registry.NacosNotifierFactory;
 import io.github.wssaidong.nacossync.secrets.SecretLookup;
+import io.github.wssaidong.nacossync.source.HttpInstanceSource;
 import io.github.wssaidong.nacossync.sync.InstanceSource;
 import io.github.wssaidong.nacossync.sync.KongGateway;
 import io.github.wssaidong.nacossync.sync.SyncEngine;
@@ -36,12 +37,19 @@ public class SyncEngineFactory {
 
     public SyncEngine create(Subscription subscription, Registry registry, KongCluster cluster) {
         Map<String, String> resolved = ServiceUpstreams.resolve(subscription, registry.name());
-        NacosCredentials credentials = new NacosCredentials(secrets);
-        NacosNotifier notifier = createNotifierIfPush(subscription, registry, credentials);
-        InstanceSource source = new NacosInstanceSource(
-                registry, subscription.namespace(), subscription.group(), credentials, notifier);
+        InstanceSource source = createSource(subscription, registry);
         KongGateway gateway = new KongAdminClient(cluster, secrets);
         return new SyncEngine(subscription, registry, cluster, resolved, source, gateway, metrics, System::nanoTime);
+    }
+
+    /** 按 registry.type 装配实例来源(issue 13):nacos 走 Nacos SDK 通道,http 走通用 HTTP 端点。 */
+    private InstanceSource createSource(Subscription subscription, Registry registry) {
+        if (registry.isHttpSource()) {
+            return new HttpInstanceSource(registry);
+        }
+        NacosCredentials credentials = new NacosCredentials(secrets);
+        NacosNotifier notifier = createNotifierIfPush(subscription, registry, credentials);
+        return new NacosInstanceSource(registry, subscription.namespace(), subscription.group(), credentials, notifier);
     }
 
     private NacosNotifier createNotifierIfPush(

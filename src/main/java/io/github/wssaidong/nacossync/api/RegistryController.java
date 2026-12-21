@@ -57,4 +57,11 @@ public class RegistryController {
     public ResponseEntity<ApiResponse<RegistryStatusView>> status(@PathVariable String name) {
         return ApiResponses.ok(service.status(name));
     }
+
+    /** 实例变更 webhook(issue 13):通知组件按服务维度触发全量对账。 */
+    @PostMapping("/{name}/notify")
+    public ResponseEntity<ApiResponse<ApiModels.TriggeredView>> notify(
+            @PathVariable String name, @RequestBody(required = false) ApiModels.RegistryNotifyRequest request) {
+        return ApiResponses.ok(service.notify(name, request));
+    }
 }

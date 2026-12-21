@@ -40,8 +40,9 @@ public class RegistryRepository {
 
     public void insert(Registry registry) {
         jdbc.update(
-                "INSERT INTO registries(name, addresses, version, transport, poll_interval_sec, username, secret_env, options) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO registries(name, type, addresses, version, transport, poll_interval_sec, username, secret_env, options) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 registry.name(),
+                registry.type(),
                 JsonCodec.write(registry.addresses()),
                 registry.version(),
                 transportText(registry.transport()),
@@ -53,7 +54,8 @@ public class RegistryRepository {
 
     public void update(Registry registry) {
         jdbc.update(
-                "UPDATE registries SET addresses = ?, version = ?, transport = ?, poll_interval_sec = ?, username = ?, secret_env = ?, options = ?, updated_at = datetime('now') WHERE name = ?",
+                "UPDATE registries SET type = ?, addresses = ?, version = ?, transport = ?, poll_interval_sec = ?, username = ?, secret_env = ?, options = ?, updated_at = datetime('now') WHERE name = ?",
+                registry.type(),
                 JsonCodec.write(registry.addresses()),
                 registry.version(),
                 transportText(registry.transport()),
@@ -88,6 +90,7 @@ public class RegistryRepository {
         List<String> addresses = JsonCodec.read(rs.getString("addresses"), new TypeReference<List<String>>() {});
         return new Registry(
                 rs.getString("name"),
+                rs.getString("type"),
                 addresses,
                 rs.getString("version"),
                 RegistryTransport.valueOf(rs.getString("transport").toUpperCase(Locale.ROOT)),

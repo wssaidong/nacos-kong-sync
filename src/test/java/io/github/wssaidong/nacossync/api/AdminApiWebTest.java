@@ -481,6 +481,41 @@ class AdminApiWebTest {
     }
 
     @Test
+    void httpRegistryTypeIsAcceptedAndNotifyTriggersReconcile() throws Exception {
+        mockMvc.perform(post("/api/v1/registries")
+                        .header(KEY_HEADER, KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(JsonCodec.write(Map.of(
+                                "name",
+                                "reg-http",
+                                "type",
+                                "http",
+                                "addresses",
+                                List.of("127.0.0.1:1"),
+                                "poll_interval_sec",
+                                3600))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.type").value("http"));
+
+        mockMvc.perform(post("/api/v1/registries")
+                        .header(KEY_HEADER, KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(JsonCodec.write(
+                                Map.of("name", "reg-x", "type", "ldap", "addresses", List.of("127.0.0.1:1")))))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post("/api/v1/registries/reg-http/notify")
+                        .header(KEY_HEADER, KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"services\":[\"svc\"]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.triggered").isArray());
+
+        mockMvc.perform(post("/api/v1/registries/reg-http/notify").header(KEY_HEADER, KEY))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     void registryVportRejectsInvalidValues() throws Exception {
         postJson(
                         "/api/v1/registries",

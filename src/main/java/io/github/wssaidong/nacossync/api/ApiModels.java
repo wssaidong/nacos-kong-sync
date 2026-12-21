@@ -47,6 +47,7 @@ public final class ApiModels {
 
     public record RegistryRequest(
             String name,
+            String type,
             List<String> addresses,
             String version,
             String transport,
@@ -226,6 +227,9 @@ public final class ApiModels {
 
     public record SyncRequest(List<String> services) {}
 
+    /** webhook 实例变更通知(issue 13):services 为空表示全部服务都对账。 */
+    public record RegistryNotifyRequest(List<String> services) {}
+
     public record KongClusterView(
             String name,
             String adminUrl,
@@ -251,6 +255,7 @@ public final class ApiModels {
 
     public record RegistryView(
             String name,
+            String type,
             List<String> addresses,
             String version,
             String transport,
@@ -266,6 +271,7 @@ public final class ApiModels {
         public static RegistryView from(Registry registry) {
             return new RegistryView(
                     registry.name(),
+                    registry.type(),
                     registry.addresses(),
                     registry.version(),
                     registry.transport().name().toLowerCase(java.util.Locale.ROOT),
@@ -376,6 +382,7 @@ public final class ApiModels {
 
     public record RegistryStatusView(
             String name,
+            String type,
             boolean connected,
             String version,
             String transport,
