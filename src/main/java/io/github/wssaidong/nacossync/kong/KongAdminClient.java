@@ -111,8 +111,12 @@ public class KongAdminClient implements KongGateway {
                 String target = node.path("target").asText("");
                 String id = node.path("id").asText("");
                 int weight = node.path("weight").asInt(0);
+                List<String> tags = new ArrayList<>();
+                for (JsonNode tag : node.path("tags")) {
+                    tags.add(tag.asText());
+                }
                 if (!target.isEmpty() && !id.isEmpty()) {
-                    targets.put(TargetAddresses.normalize(target), new Target(id, target, weight));
+                    targets.put(TargetAddresses.normalize(target), new Target(id, target, weight, tags));
                 }
             }
             path = nextPath(root, upstream);
@@ -121,8 +125,13 @@ public class KongAdminClient implements KongGateway {
     }
 
     @Override
-    public void addTarget(String upstream, String target, int weight) {
-        Map<String, Object> body = Map.of("target", target, "weight", weight);
+    public void addTarget(String upstream, String target, int weight, List<String> tags) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("target", target);
+        body.put("weight", weight);
+        if (tags != null && !tags.isEmpty()) {
+            body.put("tags", tags);
+        }
         KongResponse response = send(HttpMethod.POST, "/upstreams/" + segment(upstream) + "/targets", body, true);
         if (isSuccess(response.status())) {
             return;
@@ -137,12 +146,14 @@ public class KongAdminClient implements KongGateway {
     }
 
     @Override
-    public void setTargetWeight(String upstream, String targetId, int weight) {
-        KongResponse response = send(
-                HttpMethod.PATCH,
-                "/upstreams/" + segment(upstream) + "/targets/" + segment(targetId),
-                Map.of("weight", weight),
-                true);
+    public void setTargetWeight(String upstream, String targetId, int weight, List<String> tags) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("weight", weight);
+        if (tags != null && !tags.isEmpty()) {
+            body.put("tags", tags);
+        }
+        KongResponse response =
+                send(HttpMethod.PATCH, "/upstreams/" + segment(upstream) + "/targets/" + segment(targetId), body, true);
         if (isSuccess(response.status())) {
             return;
         }

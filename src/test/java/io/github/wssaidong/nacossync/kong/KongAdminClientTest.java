@@ -163,7 +163,7 @@ class KongAdminClientTest {
     @Test
     void targetWriteOperationsMapStatuses() throws Exception {
         server.enqueue(new MockResponse().setResponseCode(201).setBody("{}"));
-        client().addTarget("u", "10.0.0.1:8001", 100);
+        client().addTarget("u", "10.0.0.1:8001", 100, List.of());
         RecordedRequest post = server.takeRequest();
         assertThat(post.getMethod()).isEqualTo("POST");
         assertThat(post.getPath()).isEqualTo("/upstreams/u/targets");
@@ -172,29 +172,31 @@ class KongAdminClientTest {
                 .contains("\"weight\":100");
 
         server.enqueue(new MockResponse().setResponseCode(409));
-        assertThatThrownBy(() -> client().addTarget("u", "10.0.0.2:8001", 100))
+        assertThatThrownBy(() -> client().addTarget("u", "10.0.0.2:8001", 100, List.of()))
                 .isInstanceOf(KongConflictException.class);
         server.takeRequest();
         server.enqueue(new MockResponse().setResponseCode(404));
-        assertThatThrownBy(() -> client().addTarget("u", "10.0.0.2:8001", 100))
+        assertThatThrownBy(() -> client().addTarget("u", "10.0.0.2:8001", 100, List.of()))
                 .isInstanceOf(KongNotFoundException.class);
         server.takeRequest();
         server.enqueue(new MockResponse().setResponseCode(400));
-        assertThatThrownBy(() -> client().addTarget("u", "10.0.0.2:8001", 100))
+        assertThatThrownBy(() -> client().addTarget("u", "10.0.0.2:8001", 100, List.of()))
                 .isInstanceOf(KongRequestException.class);
         server.takeRequest();
 
         server.enqueue(new MockResponse().setResponseCode(200).setBody("{}"));
-        client().setTargetWeight("u", "t1", 50);
+        client().setTargetWeight("u", "t1", 50, List.of());
         RecordedRequest patch = server.takeRequest();
         assertThat(patch.getMethod()).isEqualTo("PATCH");
         assertThat(patch.getPath()).isEqualTo("/upstreams/u/targets/t1");
         assertThat(patch.getBody().readUtf8()).contains("\"weight\":50");
         server.enqueue(new MockResponse().setResponseCode(404));
-        assertThatThrownBy(() -> client().setTargetWeight("u", "gone", 50)).isInstanceOf(KongNotFoundException.class);
+        assertThatThrownBy(() -> client().setTargetWeight("u", "gone", 50, List.of()))
+                .isInstanceOf(KongNotFoundException.class);
         server.takeRequest();
         server.enqueue(new MockResponse().setResponseCode(400));
-        assertThatThrownBy(() -> client().setTargetWeight("u", "bad", 50)).isInstanceOf(KongRequestException.class);
+        assertThatThrownBy(() -> client().setTargetWeight("u", "bad", 50, List.of()))
+                .isInstanceOf(KongRequestException.class);
         server.takeRequest();
 
         server.enqueue(new MockResponse().setResponseCode(204));
@@ -214,14 +216,14 @@ class KongAdminClientTest {
     void serverErrorIsRetriedOnce() throws Exception {
         server.enqueue(new MockResponse().setResponseCode(500));
         server.enqueue(new MockResponse().setResponseCode(201).setBody("{}"));
-        client().addTarget("u", "10.0.0.1:8001", 100);
+        client().addTarget("u", "10.0.0.1:8001", 100, List.of());
         assertThat(server.getRequestCount()).isEqualTo(2);
     }
 
     @Test
     void clientErrorIsNotRetried() {
         server.enqueue(new MockResponse().setResponseCode(400));
-        assertThatThrownBy(() -> client().addTarget("u", "10.0.0.1:8001", 100))
+        assertThatThrownBy(() -> client().addTarget("u", "10.0.0.1:8001", 100, List.of()))
                 .isInstanceOf(KongRequestException.class);
         assertThat(server.getRequestCount()).isEqualTo(1);
     }
@@ -260,9 +262,10 @@ class KongAdminClientTest {
     void authFailureTriggersCooldownForWrites() {
         KongAdminClient client = client();
         server.enqueue(new MockResponse().setResponseCode(401));
-        assertThatThrownBy(() -> client.addTarget("u", "10.0.0.1:8001", 100)).isInstanceOf(KongAuthException.class);
+        assertThatThrownBy(() -> client.addTarget("u", "10.0.0.1:8001", 100, List.of()))
+                .isInstanceOf(KongAuthException.class);
         int requests = server.getRequestCount();
-        assertThatThrownBy(() -> client.addTarget("u", "10.0.0.2:8001", 100))
+        assertThatThrownBy(() -> client.addTarget("u", "10.0.0.2:8001", 100, List.of()))
                 .isInstanceOf(KongAuthException.class)
                 .hasMessageContaining("cooldown");
         assertThat(server.getRequestCount()).isEqualTo(requests);

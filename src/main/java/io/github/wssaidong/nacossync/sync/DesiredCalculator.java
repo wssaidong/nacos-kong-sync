@@ -5,6 +5,7 @@ import io.github.wssaidong.nacossync.domain.InstanceFilter;
 import io.github.wssaidong.nacossync.domain.Registry;
 import io.github.wssaidong.nacossync.domain.Subscription;
 import io.github.wssaidong.nacossync.domain.SyncPolicy;
+import io.github.wssaidong.nacossync.domain.TargetTagRule;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -72,13 +73,18 @@ final class DesiredCalculator {
                                 candidate.instance().weight(),
                                 scan.usable().get(0).instance().weight())
                         == 0);
+        TargetTagRule tagRule = policy == null ? null : policy.targetTags();
+        boolean taggable = tagRule != null && !tagRule.isEmpty();
         Map<String, Integer> weights = new LinkedHashMap<>();
+        Map<String, List<String>> tagsByAddress = new LinkedHashMap<>();
         for (Candidate candidate : scan.usable()) {
             String address = TargetAddresses.of(candidate.instance().ip(), candidate.port());
             weights.merge(address, kongWeight(policy, candidate.instance().weight(), allEqualWeights), Math::max);
+            // 同地址多实例时取首个实例的 tags(地址级 tag 语义,不随权重合并变化)
+            tagsByAddress.putIfAbsent(address, taggable ? tagRule.tagsFor(candidate.instance()) : List.of());
         }
         List<DesiredTarget> targets = new ArrayList<>();
-        weights.forEach((target, weight) -> targets.add(new DesiredTarget(target, weight)));
+        weights.forEach((target, weight) -> targets.add(new DesiredTarget(target, weight, tagsByAddress.get(target))));
         return new Desired(weights, targets, null);
     }
 

@@ -4,6 +4,7 @@ import io.github.wssaidong.nacossync.domain.Instance;
 import io.github.wssaidong.nacossync.domain.KongCluster;
 import io.github.wssaidong.nacossync.domain.Registry;
 import io.github.wssaidong.nacossync.domain.Subscription;
+import io.github.wssaidong.nacossync.domain.SyncPolicy;
 import io.github.wssaidong.nacossync.domain.Target;
 import io.github.wssaidong.nacossync.kong.KongAuthException;
 import io.github.wssaidong.nacossync.kong.KongConflictException;
@@ -340,7 +341,7 @@ public class SyncEngine implements AutoCloseable {
         runtime.drained = false;
         if (cluster.readonly()) {
             Map<String, Target> actual = gateway.listTargets(runtime.upstream);
-            int pendingWrites = countPlannedChanges(desired.weights(), actual);
+            int pendingWrites = countPlannedChanges(desired.targets(), actual, tagAware());
             runtime.pendingWrites = pendingWrites;
             markSynced(runtime, desired, actual, pendingWrites == 0 ? ServiceState.SYNCED : ServiceState.PENDING);
             runtime.reason = pendingWrites == 0 ? null : "readonly";
@@ -475,38 +476,55 @@ public class SyncEngine implements AutoCloseable {
 
     private boolean addAndPatch(ServiceRuntime runtime, DesiredCalculator.Desired desired, Map<String, Target> actual) {
         boolean wrote = false;
-        for (Map.Entry<String, Integer> wanted : desired.weights().entrySet()) {
-            Target existing = actual.get(wanted.getKey());
+        for (DesiredTarget wanted : desired.targets()) {
+            Target existing = actual.get(wanted.target());
             if (existing == null) {
-                wrote |= addTarget(runtime, actual, wanted.getKey(), wanted.getValue());
-            } else if (existing.weight() != wanted.getValue()) {
-                wrote |= patchTarget(runtime, actual, existing, wanted.getValue());
+                wrote |= addTarget(runtime, actual, wanted.target(), wanted.weight(), wanted.tags());
+            } else if (existing.weight() != wanted.weight() || tagsDiffer(existing, wanted)) {
+                wrote |= patchTarget(runtime, actual, existing, wanted.weight(), wanted.tags());
             }
         }
         return wrote;
     }
 
-    private boolean addTarget(ServiceRuntime runtime, Map<String, Target> actual, String target, int weight) {
+    /** 仅在订阅配置了 target tags 规则时比较 tags,避免误伤 Kong 侧其他系统打的标签。 */
+    private boolean tagsDiffer(Target existing, DesiredTarget wanted) {
+        return tagAware() && !existing.tags().equals(wanted.tags());
+    }
+
+    private boolean tagAware() {
+        SyncPolicy policy = subscription.syncPolicy();
+        return policy != null
+                && policy.targetTags() != null
+                && !policy.targetTags().isEmpty();
+    }
+
+    private boolean addTarget(
+            ServiceRuntime runtime, Map<String, Target> actual, String target, int weight, List<String> tags) {
         try {
-            gateway.addTarget(runtime.upstream, target, weight);
-            actual.put(target, new Target("", target, weight));
+            gateway.addTarget(runtime.upstream, target, weight, tags);
+            actual.put(target, new Target("", target, weight, tags));
             return true;
         } catch (KongConflictException first) {
-            return resolveConflict(runtime, actual, target, weight);
+            return resolveConflict(runtime, actual, target, weight, tags);
         }
     }
 
-    private boolean resolveConflict(ServiceRuntime runtime, Map<String, Target> actual, String target, int weight) {
+    private boolean resolveConflict(
+            ServiceRuntime runtime, Map<String, Target> actual, String target, int weight, List<String> tags) {
         Map<String, Target> refreshed = gateway.listTargets(runtime.upstream);
         actual.clear();
         actual.putAll(refreshed);
         Target now = actual.get(target);
         if (now != null) {
-            return now.weight() == weight ? false : patchTarget(runtime, actual, now, weight);
+            if (now.weight() == weight && !tagsDiffer(now, new DesiredTarget(target, weight, tags))) {
+                return false;
+            }
+            return patchTarget(runtime, actual, now, weight, tags);
         }
         try {
-            gateway.addTarget(runtime.upstream, target, weight);
-            actual.put(target, new Target("", target, weight));
+            gateway.addTarget(runtime.upstream, target, weight, tags);
+            actual.put(target, new Target("", target, weight, tags));
             return true;
         } catch (KongConflictException second) {
             LOGGER.warn("target [{}] on [{}] keeps conflicting, leaving to next round", target, runtime.upstream);
@@ -514,25 +532,27 @@ public class SyncEngine implements AutoCloseable {
         }
     }
 
-    private boolean patchTarget(ServiceRuntime runtime, Map<String, Target> actual, Target existing, int weight) {
+    private boolean patchTarget(
+            ServiceRuntime runtime, Map<String, Target> actual, Target existing, int weight, List<String> tags) {
         try {
-            gateway.setTargetWeight(runtime.upstream, existing.id(), weight);
-            actual.put(existing.target(), new Target(existing.id(), existing.target(), weight));
+            gateway.setTargetWeight(runtime.upstream, existing.id(), weight, tags);
+            actual.put(existing.target(), new Target(existing.id(), existing.target(), weight, tags));
             return true;
         } catch (KongNotFoundException gone) {
-            return readdAfterGone(runtime, actual, existing.target(), weight);
+            return readdAfterGone(runtime, actual, existing.target(), weight, tags);
         }
     }
 
-    private boolean readdAfterGone(ServiceRuntime runtime, Map<String, Target> actual, String target, int weight) {
+    private boolean readdAfterGone(
+            ServiceRuntime runtime, Map<String, Target> actual, String target, int weight, List<String> tags) {
         Target refreshed = gateway.listTargets(runtime.upstream).get(target);
         if (refreshed != null) {
-            gateway.setTargetWeight(runtime.upstream, refreshed.id(), weight);
-            actual.put(target, new Target(refreshed.id(), target, weight));
+            gateway.setTargetWeight(runtime.upstream, refreshed.id(), weight, tags);
+            actual.put(target, new Target(refreshed.id(), target, weight, tags));
             return true;
         }
-        gateway.addTarget(runtime.upstream, target, weight);
-        actual.put(target, new Target("", target, weight));
+        gateway.addTarget(runtime.upstream, target, weight, tags);
+        actual.put(target, new Target("", target, weight, tags));
         return true;
     }
 
@@ -621,16 +641,19 @@ public class SyncEngine implements AutoCloseable {
         };
     }
 
-    private static int countPlannedChanges(Map<String, Integer> desired, Map<String, Target> actual) {
+    private static int countPlannedChanges(List<DesiredTarget> desired, Map<String, Target> actual, boolean tagAware) {
         int count = 0;
-        for (Map.Entry<String, Integer> wanted : desired.entrySet()) {
-            Target existing = actual.get(wanted.getKey());
-            if (existing == null || existing.weight() != wanted.getValue()) {
+        for (DesiredTarget wanted : desired) {
+            Target existing = actual.get(wanted.target());
+            boolean differs = existing == null
+                    || existing.weight() != wanted.weight()
+                    || (tagAware && existing != null && !existing.tags().equals(wanted.tags()));
+            if (differs) {
                 count++;
             }
         }
         for (String present : actual.keySet()) {
-            if (!desired.containsKey(present)) {
+            if (!desired.stream().anyMatch(wanted -> wanted.target().equals(present))) {
                 count++;
             }
         }
@@ -639,7 +662,8 @@ public class SyncEngine implements AutoCloseable {
 
     private List<ActualTarget> toActual(Map<String, Target> actual) {
         List<ActualTarget> list = new ArrayList<>();
-        actual.forEach((address, target) -> list.add(new ActualTarget(target.id(), address, target.weight())));
+        actual.forEach(
+                (address, target) -> list.add(new ActualTarget(target.id(), address, target.weight(), target.tags())));
         return list;
     }
 

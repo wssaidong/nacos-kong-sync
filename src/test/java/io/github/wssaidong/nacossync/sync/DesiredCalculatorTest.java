@@ -8,6 +8,7 @@ import io.github.wssaidong.nacossync.domain.Registry;
 import io.github.wssaidong.nacossync.domain.RegistryTransport;
 import io.github.wssaidong.nacossync.domain.Subscription;
 import io.github.wssaidong.nacossync.domain.SyncPolicy;
+import io.github.wssaidong.nacossync.domain.TargetTagRule;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -89,6 +90,31 @@ class DesiredCalculatorTest {
                         new Instance("10.0.0.2", 8002, 0.1, true, true)));
         assertThat(desired.targets())
                 .containsExactly(new DesiredTarget("10.0.0.1:8001", 50), new DesiredTarget("10.0.0.2:8002", 50));
+    }
+
+    @Test
+    void targetTagsAreGeneratedFromRule() {
+        TargetTagRule rule = new TargetTagRule(Map.of("ver", "v:"), List.of("az-a"));
+        DesiredCalculator.Desired desired = compute(
+                new SyncPolicy(null, null, null, rule, null, null),
+                List.of(
+                        new Instance("10.0.0.1", 8001, 1.0, true, true, null, Map.of("ver", "1.2")),
+                        new Instance("10.0.0.2", 8002, 1.0, true, true, null, Map.of())));
+        assertThat(desired.targets())
+                .containsExactly(
+                        new DesiredTarget("10.0.0.1:8001", 100, List.of("az-a", "v:1.2")),
+                        new DesiredTarget("10.0.0.2:8002", 100, List.of("az-a")));
+    }
+
+    @Test
+    void sameAddressKeepsFirstInstancesTags() {
+        TargetTagRule rule = new TargetTagRule(Map.of("ver", "v:"), List.of());
+        DesiredCalculator.Desired desired = compute(
+                new SyncPolicy(null, null, null, rule, null, null),
+                List.of(
+                        new Instance("10.0.0.1", 8001, 2.0, true, true, null, Map.of("ver", "1")),
+                        new Instance("10.0.0.1", 8001, 1.0, true, true, null, Map.of("ver", "2"))));
+        assertThat(desired.targets()).containsExactly(new DesiredTarget("10.0.0.1:8001", 200, List.of("v:1")));
     }
 
     @Test

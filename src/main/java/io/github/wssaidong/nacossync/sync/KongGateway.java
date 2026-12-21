@@ -16,9 +16,10 @@ public interface KongGateway {
 
     Map<String, Target> listTargets(String upstream);
 
-    void addTarget(String upstream, String target, int weight);
+    /** tags 非空时随创建/PATCH 一并下发(issue 11);空列表保持既有行为。 */
+    void addTarget(String upstream, String target, int weight, List<String> tags);
 
-    void setTargetWeight(String upstream, String targetId, int weight);
+    void setTargetWeight(String upstream, String targetId, int weight, List<String> tags);
 
     void removeTarget(String upstream, String targetId);
 

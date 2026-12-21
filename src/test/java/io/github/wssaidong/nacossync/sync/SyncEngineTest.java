@@ -8,27 +8,21 @@ import io.github.wssaidong.nacossync.domain.Registry;
 import io.github.wssaidong.nacossync.domain.RegistryTransport;
 import io.github.wssaidong.nacossync.domain.ServiceRef;
 import io.github.wssaidong.nacossync.domain.Subscription;
+import io.github.wssaidong.nacossync.domain.SyncPolicy;
 import io.github.wssaidong.nacossync.domain.Target;
+import io.github.wssaidong.nacossync.domain.TargetTagRule;
 import io.github.wssaidong.nacossync.domain.UpstreamConfig;
-import io.github.wssaidong.nacossync.domain.UpstreamInfo;
 import io.github.wssaidong.nacossync.domain.Vport;
 import io.github.wssaidong.nacossync.kong.KongAuthException;
-import io.github.wssaidong.nacossync.kong.KongConflictException;
 import io.github.wssaidong.nacossync.kong.KongCredentialsMissingException;
-import io.github.wssaidong.nacossync.kong.KongNotFoundException;
 import io.github.wssaidong.nacossync.metrics.SyncMetrics;
 import io.github.wssaidong.nacossync.registry.NacosCredentialsMissingException;
 import io.github.wssaidong.nacossync.registry.NacosRequestException;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 
 class SyncEngineTest {
@@ -101,8 +95,8 @@ class SyncEngineTest {
         assertThat(gateway.ensured).containsExactly("nacos.reg-a.public.demo-svc");
         assertThat(gateway.added)
                 .containsExactly(
-                        new Added("nacos.reg-a.public.demo-svc", "10.0.0.1:8001", 300),
-                        new Added("nacos.reg-a.public.demo-svc", "10.0.0.2:8002", 1));
+                        new FakeGateway.Added("nacos.reg-a.public.demo-svc", "10.0.0.1:8001", 300),
+                        new FakeGateway.Added("nacos.reg-a.public.demo-svc", "10.0.0.2:8002", 1));
         ServiceStatus status = engine.status().services().get(0);
         assertThat(status.state()).isEqualTo("synced");
         assertThat(status.desired()).hasSize(2);
@@ -136,9 +130,11 @@ class SyncEngineTest {
 
         engine.reconcileNow("demo-svc");
 
-        assertThat(gateway.patched).containsExactly(new Patched("nacos.reg-a.public.demo-svc", "id-1", 300));
-        assertThat(gateway.added).containsExactly(new Added("nacos.reg-a.public.demo-svc", "10.0.0.2:8002", 200));
-        assertThat(gateway.removed).containsExactly(new Removed("nacos.reg-a.public.demo-svc", "id-9"));
+        assertThat(gateway.patched)
+                .containsExactly(new FakeGateway.Patched("nacos.reg-a.public.demo-svc", "id-1", 300));
+        assertThat(gateway.added)
+                .containsExactly(new FakeGateway.Added("nacos.reg-a.public.demo-svc", "10.0.0.2:8002", 200));
+        assertThat(gateway.removed).containsExactly(new FakeGateway.Removed("nacos.reg-a.public.demo-svc", "id-9"));
         assertThat(gateway.events.indexOf("add")).isLessThan(gateway.events.indexOf("remove"));
         assertThat(engine.status().services().get(0).state()).isEqualTo("synced");
         engine.close();
@@ -162,7 +158,8 @@ class SyncEngineTest {
         engine.reconcileNow("demo-svc");
 
         assertThat(gateway.added).isEmpty();
-        assertThat(gateway.patched).containsExactly(new Patched("nacos.reg-a.public.demo-svc", "id-1", 200));
+        assertThat(gateway.patched)
+                .containsExactly(new FakeGateway.Patched("nacos.reg-a.public.demo-svc", "id-1", 200));
         assertThat(engine.status().services().get(0).state()).isEqualTo("synced");
         engine.close();
     }
@@ -206,7 +203,8 @@ class SyncEngineTest {
 
         engine.reconcileNow("demo-svc");
 
-        assertThat(gateway.patched).containsExactly(new Patched("nacos.reg-a.public.demo-svc", "fresh", 200));
+        assertThat(gateway.patched)
+                .containsExactly(new FakeGateway.Patched("nacos.reg-a.public.demo-svc", "fresh", 200));
         engine.close();
     }
 
@@ -227,7 +225,8 @@ class SyncEngineTest {
 
         engine.reconcileNow("demo-svc");
 
-        assertThat(gateway.added).containsExactly(new Added("nacos.reg-a.public.demo-svc", "10.0.0.1:8001", 200));
+        assertThat(gateway.added)
+                .containsExactly(new FakeGateway.Added("nacos.reg-a.public.demo-svc", "10.0.0.1:8001", 200));
         engine.close();
     }
 
@@ -425,6 +424,62 @@ class SyncEngineTest {
     }
 
     @Test
+    void targetTagsPatchWhenConfigured() {
+        Subscription subscription = new Subscription(
+                "sub-a",
+                "kong-a",
+                "reg-a",
+                "public",
+                "DEFAULT_GROUP",
+                List.of(ServiceRef.of("demo-svc")),
+                false,
+                UpstreamConfig.EMPTY,
+                300,
+                true,
+                false,
+                new SyncPolicy(null, null, null, new TargetTagRule(Map.of("ver", "v:"), List.of()), null, null));
+        FakeSource source = new FakeSource();
+        source.instances = List.of(new Instance("10.0.0.1", 8001, 1.0, true, true, null, Map.of("ver", "1.2")));
+        FakeGateway gateway = new FakeGateway();
+        gateway.targets.put("10.0.0.1:8001", new Target("id-1", "10.0.0.1:8001", 100, List.of("legacy")));
+        SyncEngine engine = engine(
+                subscription,
+                registry(RegistryTransport.POLL),
+                kongCluster(false),
+                source,
+                gateway,
+                new AtomicLong(1000));
+
+        engine.reconcileNow("demo-svc");
+
+        assertThat(gateway.patched)
+                .containsExactly(new FakeGateway.Patched("nacos.reg-a.public.demo-svc", "id-1", 100));
+        assertThat(gateway.patchedTags.get("id-1")).containsExactly("v:1.2");
+        engine.close();
+    }
+
+    @Test
+    void foreignTagsDoNotTriggerPatchWhenRuleNotConfigured() {
+        FakeSource source = new FakeSource();
+        source.instances = List.of(new Instance("10.0.0.1", 8001, 1.0, true, true));
+        FakeGateway gateway = new FakeGateway();
+        gateway.targets.put("10.0.0.1:8001", new Target("id-1", "10.0.0.1:8001", 100, List.of("legacy")));
+        SyncEngine engine = engine(
+                subscription(300),
+                registry(RegistryTransport.POLL),
+                kongCluster(false),
+                source,
+                gateway,
+                new AtomicLong(1000));
+
+        engine.reconcileNow("demo-svc");
+
+        assertThat(gateway.patched).isEmpty();
+        assertThat(state(engine)).isEqualTo("synced");
+        engine.close();
+    }
+
+    @Test
     void pollEngineStartsWithInitialReconcileAndWatchIsSkipped() throws Exception {
         FakeSource source = new FakeSource();
         source.instances = List.of(new Instance("10.0.0.1", 8001, 1.0, true, true));
@@ -508,7 +563,8 @@ class SyncEngineTest {
                 metrics,
                 new AtomicLong(1000)::get);
         engine.reconcileNow("demo-svc");
-        assertThat(gateway.added).containsExactly(new Added("nacos.reg-a.public.demo-svc", "10.0.0.1:9090", 100));
+        assertThat(gateway.added)
+                .containsExactly(new FakeGateway.Added("nacos.reg-a.public.demo-svc", "10.0.0.1:9090", 100));
         engine.close();
     }
 
@@ -533,7 +589,8 @@ class SyncEngineTest {
 
         source.instances = List.of(resource, new Instance("10.0.0.2", 8002, 1.0, true, true));
         engine.reconcileNow("demo-svc");
-        assertThat(gateway.added).containsExactly(new Added("nacos.reg-a.public.demo-svc", "10.0.0.2:8002", 100));
+        assertThat(gateway.added)
+                .containsExactly(new FakeGateway.Added("nacos.reg-a.public.demo-svc", "10.0.0.2:8002", 100));
         engine.close();
     }
 
@@ -614,151 +671,4 @@ class SyncEngineTest {
     private static String state(SyncEngine engine) {
         return engine.status().services().get(0).state();
     }
-
-    private static final class FakeSource implements InstanceSource {
-        private List<Instance> instances = List.of();
-        private List<String> services = List.of();
-        private final Map<String, List<Instance>> instancesByService = new LinkedHashMap<>();
-        private final List<String> unwatched = new CopyOnWriteArrayList<>();
-        private RuntimeException failure;
-        private int listCalls;
-        private final List<String> watched = new CopyOnWriteArrayList<>();
-        private final Map<String, Consumer<String>> callbacks = new LinkedHashMap<>();
-        private boolean closed;
-
-        @Override
-        public void watch(String service, Consumer<String> changed) {
-            watched.add(service);
-            callbacks.put(service, changed);
-        }
-
-        @Override
-        public List<Instance> listInstances(String service) {
-            listCalls++;
-            if (failure != null) {
-                throw failure;
-            }
-            if (instancesByService.containsKey(service)) {
-                return instancesByService.get(service);
-            }
-            return instances;
-        }
-
-        @Override
-        public List<String> listServices() {
-            return services;
-        }
-
-        void triggerCallback(String service) {
-            callbacks.get(service).accept(service);
-        }
-
-        @Override
-        public void unwatch(String service) {
-            unwatched.add(service);
-            callbacks.remove(service);
-            watched.remove(service);
-        }
-
-        @Override
-        public void close() {
-            closed = true;
-        }
-    }
-
-    private static final class FakeGateway implements KongGateway {
-        private final Map<String, Target> targets = new LinkedHashMap<>();
-        private final Map<String, Map<String, Target>> upstreamTargets = new ConcurrentHashMap<>();
-        private boolean isolatedTargets;
-        private final Map<String, Target> existingOnRefresh = new LinkedHashMap<>();
-        private final List<String> ensured = new CopyOnWriteArrayList<>();
-        private final List<Added> added = new CopyOnWriteArrayList<>();
-        private final List<Patched> patched = new CopyOnWriteArrayList<>();
-        private final List<Removed> removed = new CopyOnWriteArrayList<>();
-        private final List<String> events = new CopyOnWriteArrayList<>();
-        private RuntimeException ensureFailure;
-        private boolean conflictOnce;
-        private int conflictTimes;
-        private int addAttempts;
-        private boolean patchGoneOnce;
-        private int listCalls;
-
-        @Override
-        public void ensureUpstream(String name, UpstreamConfig config, String subscriptionName) {
-            if (ensureFailure != null) {
-                throw ensureFailure;
-            }
-            ensured.add(name);
-        }
-
-        @Override
-        public Map<String, Target> listTargets(String upstream) {
-            listCalls++;
-            Map<String, Target> current = targetsFor(upstream);
-            if (listCalls > 1 && !existingOnRefresh.isEmpty()) {
-                current.clear();
-                current.putAll(existingOnRefresh);
-            }
-            return new LinkedHashMap<>(current);
-        }
-
-        @Override
-        public void addTarget(String upstream, String target, int weight) {
-            addAttempts++;
-            if (conflictOnce && addAttempts == 1) {
-                throw new KongConflictException("conflict");
-            }
-            if (conflictTimes > 0) {
-                conflictTimes--;
-                throw new KongConflictException("conflict");
-            }
-            events.add("add");
-            added.add(new Added(upstream, target, weight));
-            targetsFor(upstream).put(target, new Target("generated-" + added.size(), target, weight));
-        }
-
-        @Override
-        public void setTargetWeight(String upstream, String targetId, int weight) {
-            if (patchGoneOnce) {
-                patchGoneOnce = false;
-                targetsFor(upstream).entrySet().removeIf(e -> e.getValue().id().equals(targetId));
-                throw new KongNotFoundException("gone " + targetId);
-            }
-            events.add("patch");
-            patched.add(new Patched(upstream, targetId, weight));
-            for (Map.Entry<String, Target> entry : targetsFor(upstream).entrySet()) {
-                if (entry.getValue().id().equals(targetId)) {
-                    entry.setValue(new Target(targetId, entry.getValue().target(), weight));
-                }
-            }
-        }
-
-        @Override
-        public void removeTarget(String upstream, String targetId) {
-            events.add("remove");
-            removed.add(new Removed(upstream, targetId));
-            targetsFor(upstream).entrySet().removeIf(e -> e.getValue().id().equals(targetId));
-        }
-
-        @Override
-        public Optional<UpstreamInfo> findUpstream(String name) {
-            return Optional.empty();
-        }
-
-        @Override
-        public void addUpstreamTags(String name, List<String> tags) {}
-
-        private Map<String, Target> targetsFor(String upstream) {
-            if (!isolatedTargets) {
-                return targets;
-            }
-            return upstreamTargets.computeIfAbsent(upstream, key -> new LinkedHashMap<>());
-        }
-    }
-
-    private record Added(String upstream, String target, int weight) {}
-
-    private record Patched(String upstream, String targetId, int weight) {}
-
-    private record Removed(String upstream, String targetId) {}
 }
