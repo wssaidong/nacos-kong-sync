@@ -80,10 +80,16 @@ public final class ApiModels {
             String hashFallback,
             String hashOnHeader,
             String hashFallbackHeader,
+            Integer slots,
             Map<String, Object> healthchecks) {
 
         public UpstreamConfig toDomain() {
-            return new UpstreamConfig(algorithm, hashOn, hashFallback, hashOnHeader, hashFallbackHeader, healthchecks);
+            UpstreamConfig config = new UpstreamConfig(
+                    algorithm, hashOn, hashFallback, hashOnHeader, hashFallbackHeader, slots, healthchecks);
+            if (slots != null && (slots < 1 || slots > 1000000)) {
+                throw ApiException.badRequest("upstream_config.slots must be between 1 and 1000000");
+            }
+            return config;
         }
     }
 

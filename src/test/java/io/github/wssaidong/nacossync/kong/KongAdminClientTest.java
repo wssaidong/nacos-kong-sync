@@ -74,7 +74,8 @@ class KongAdminClientTest {
         server.enqueue(new MockResponse().setResponseCode(201).setBody("{}"));
         UpstreamConfig config = new UpstreamConfig(
                 "round-robin", "header", null, "X-Key", null, Map.of("active", Map.of("healthy", true)));
-        client().ensureUpstream("nacos.reg.public.demo", config, "sub-a");
+        assertThat(client().ensureUpstream("nacos.reg.public.demo", config, "sub-a", false))
+                .isFalse();
 
         assertThat(server.getRequestCount()).isEqualTo(2);
         RecordedRequest get = server.takeRequest();
@@ -96,14 +97,63 @@ class KongAdminClientTest {
     void ensureUpstreamDoesNothingWhenItExists() throws Exception {
         server.enqueue(new MockResponse()
                 .setBody("{\"id\":\"1\",\"name\":\"u\",\"tags\":[\"nacos-sync\",\"nacos-sync:sub-a\"]}"));
-        client().ensureUpstream("u", UpstreamConfig.EMPTY, "sub-a");
+        assertThat(client().ensureUpstream("u", UpstreamConfig.EMPTY, "sub-a", false))
+                .isFalse();
         assertThat(server.getRequestCount()).isEqualTo(1);
+    }
+
+    @Test
+    void reconcilePatchesOnlyDriftedFieldsWhenEnabled() throws Exception {
+        server.enqueue(new MockResponse()
+                .setBody("{\"id\":\"u1\",\"name\":\"u\",\"tags\":[\"nacos-sync:sub-a\"],"
+                        + "\"algorithm\":\"round-robin\",\"hash_on\":\"header\",\"slots\":12345}"));
+        server.enqueue(new MockResponse().setBody("{}"));
+        UpstreamConfig config = new UpstreamConfig(
+                "least-connections", "header", "cookie", null, null, 20000, Map.of("active", Map.of()));
+        boolean drifted = client().ensureUpstream("u", config, "sub-a", true);
+        assertThat(drifted).isTrue();
+        assertThat(server.takeRequest().getMethod()).isEqualTo("GET");
+        RecordedRequest patch = server.takeRequest();
+        assertThat(patch.getMethod()).isEqualTo("PATCH");
+        assertThat(patch.getPath()).isEqualTo("/upstreams/u");
+        String body = patch.getBody().readUtf8();
+        assertThat(body).contains("\"algorithm\":\"least-connections\"");
+        assertThat(body).contains("\"slots\":20000");
+        assertThat(body).contains("healthchecks");
+    }
+
+    @Test
+    void reconcileSkipsWhenConfigMatchesOrSwitchOff() throws Exception {
+        server.enqueue(new MockResponse()
+                .setBody("{\"id\":\"u1\",\"name\":\"u\",\"tags\":[\"nacos-sync:sub-a\"],\"algorithm\":\"round-robin\","
+                        + "\"hash_fallback_header\":\"x\",\"healthchecks\":{\"active\":{\"type\":\"http\"}}}"));
+        UpstreamConfig config = new UpstreamConfig(
+                "round-robin", null, null, null, "x", null, Map.of("active", Map.of("type", "http")));
+        assertThat(client().ensureUpstream("u", config, "sub-a", true)).isFalse();
+        server.enqueue(
+                new MockResponse()
+                        .setBody(
+                                "{\"id\":\"u1\",\"name\":\"u\",\"tags\":[\"nacos-sync:sub-a\"],\"algorithm\":\"sticky-round-robin\"}"));
+        assertThat(client().ensureUpstream("u", config, "sub-a", false)).isFalse();
+        assertThat(server.getRequestCount()).isEqualTo(2);
+    }
+
+    @Test
+    void createUpstreamSendsSlotsInWhitelist() throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(404));
+        server.enqueue(new MockResponse().setBody("{}"));
+        UpstreamConfig config = new UpstreamConfig("round-robin", null, null, null, null, 50000, null);
+        assertThat(client().ensureUpstream("u", config, "sub-a", true)).isFalse();
+        assertThat(server.takeRequest().getMethod()).isEqualTo("GET");
+        RecordedRequest post = server.takeRequest();
+        assertThat(post.getMethod()).isEqualTo("POST");
+        assertThat(post.getBody().readUtf8()).contains("\"slots\":50000");
     }
 
     @Test
     void ensureUpstreamRejectsForeignUpstream() throws Exception {
         server.enqueue(new MockResponse().setBody("{\"id\":\"1\",\"name\":\"u\",\"tags\":[\"manual\"]}"));
-        assertThatThrownBy(() -> client().ensureUpstream("u", UpstreamConfig.EMPTY, "sub-a"))
+        assertThatThrownBy(() -> client().ensureUpstream("u", UpstreamConfig.EMPTY, "sub-a", false))
                 .isInstanceOf(KongConflictException.class)
                 .hasMessageContaining("not managed");
         assertThat(server.getRequestCount()).isEqualTo(1);
@@ -113,7 +163,7 @@ class KongAdminClientTest {
     void ensureUpstreamCreateFailureIsReported() {
         server.enqueue(new MockResponse().setResponseCode(404));
         server.enqueue(new MockResponse().setResponseCode(400).setBody("{}"));
-        assertThatThrownBy(() -> client().ensureUpstream("u", UpstreamConfig.EMPTY, "sub-a"))
+        assertThatThrownBy(() -> client().ensureUpstream("u", UpstreamConfig.EMPTY, "sub-a", false))
                 .isInstanceOf(KongRequestException.class)
                 .hasMessageContaining("400");
     }

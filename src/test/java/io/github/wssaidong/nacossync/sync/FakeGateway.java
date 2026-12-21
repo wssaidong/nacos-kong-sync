@@ -33,14 +33,17 @@ class FakeGateway implements KongGateway {
     int conflictTimes;
     int addAttempts;
     boolean patchGoneOnce;
+    boolean nextDrift;
     int listCalls;
 
     @Override
-    public void ensureUpstream(String name, UpstreamConfig config, String subscriptionName) {
+    public boolean ensureUpstream(
+            String name, UpstreamConfig config, String subscriptionName, boolean reconcileConfig) {
         if (ensureFailure != null) {
             throw ensureFailure;
         }
         ensured.add(name);
+        return nextDrift;
     }
 
     @Override

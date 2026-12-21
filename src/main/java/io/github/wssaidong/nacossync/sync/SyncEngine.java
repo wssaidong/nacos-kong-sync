@@ -369,7 +369,18 @@ public class SyncEngine implements AutoCloseable {
 
     private Map<String, Target> loadActual(ServiceRuntime runtime, DesiredCalculator.Desired desired) {
         if (!desired.weights().isEmpty()) {
-            gateway.ensureUpstream(runtime.upstream, subscription.upstreamConfig(), subscription.name());
+            boolean drift = gateway.ensureUpstream(
+                    runtime.upstream,
+                    subscription.upstreamConfig(),
+                    subscription.name(),
+                    subscription.syncPolicy().effectiveReconcileUpstreamConfig());
+            if (drift) {
+                runtime.lastUpstreamDriftAt = Instant.now();
+                LOGGER.warn(
+                        "upstream [{}] config drifted from subscription [{}] whitelist, reconciled",
+                        runtime.upstream,
+                        subscription.name());
+            }
         }
         return gateway.listTargets(runtime.upstream);
     }
@@ -744,6 +755,7 @@ public class SyncEngine implements AutoCloseable {
         private boolean drained;
         private long emptyFirstSeen = -1;
         private long emptyConfirmed = -1;
+        private Instant lastUpstreamDriftAt;
 
         private ServiceRuntime(String service, String upstream) {
             this.service = service;
@@ -761,7 +773,8 @@ public class SyncEngine implements AutoCloseable {
                     lastReconcileAt == null ? null : lastReconcileAt.toString(),
                     lastSuccessAt == null ? null : lastSuccessAt.toString(),
                     error,
-                    pendingWrites);
+                    pendingWrites,
+                    lastUpstreamDriftAt == null ? null : lastUpstreamDriftAt.toString());
         }
     }
 }

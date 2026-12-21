@@ -73,14 +73,18 @@ public class KongAdminClient implements KongGateway {
     }
 
     @Override
-    public void ensureUpstream(String name, UpstreamConfig config, String subscriptionName) {
+    public boolean ensureUpstream(
+            String name, UpstreamConfig config, String subscriptionName, boolean reconcileConfig) {
         Optional<UpstreamInfo> existing = findUpstream(name);
         if (existing.isPresent()) {
-            if (existing.get().tags().contains("nacos-sync:" + subscriptionName)) {
-                return;
+            if (!existing.get().tags().contains("nacos-sync:" + subscriptionName)) {
+                throw new KongConflictException(
+                        "upstream [" + name + "] exists but is not managed by subscription [" + subscriptionName + "]");
             }
-            throw new KongConflictException(
-                    "upstream [" + name + "] exists but is not managed by subscription [" + subscriptionName + "]");
+            if (reconcileConfig && config != null && config.hasAnyConfig()) {
+                return reconcileUpstreamConfig(name, config, existing.get());
+            }
+            return false;
         }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("name", name);
@@ -88,9 +92,47 @@ public class KongAdminClient implements KongGateway {
         applyConfig(body, config);
         KongResponse response = send(HttpMethod.POST, "/upstreams", body, true);
         if (response.status() == 409 || isSuccess(response.status())) {
-            return;
+            return false;
         }
         throw error("create upstream [" + name + "]", response);
+    }
+
+    /** 白名单字段逐项与 Kong 实际值对比,漂移字段合并成一次 PATCH(issue 12)。返回是否发现漂移。 */
+    private boolean reconcileUpstreamConfig(String name, UpstreamConfig config, UpstreamInfo info) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        if (config.algorithm() != null && !config.algorithm().equals(info.algorithm())) {
+            body.put("algorithm", config.algorithm());
+        }
+        if (config.hashOn() != null && !config.hashOn().equals(info.hashOn())) {
+            body.put("hash_on", config.hashOn());
+        }
+        if (config.hashFallback() != null && !config.hashFallback().equals(info.hashFallback())) {
+            body.put("hash_fallback", config.hashFallback());
+        }
+        if (config.hashOnHeader() != null && !config.hashOnHeader().equals(info.hashOnHeader())) {
+            body.put("hash_on_header", config.hashOnHeader());
+        }
+        if (config.hashFallbackHeader() != null && !config.hashFallbackHeader().equals(info.hashFallbackHeader())) {
+            body.put("hash_fallback_header", config.hashFallbackHeader());
+        }
+        if (config.slots() != null && !config.slots().equals(info.slots())) {
+            body.put("slots", config.slots());
+        }
+        if (config.healthchecks() != null && !jsonEquals(config.healthchecks(), info.healthchecks())) {
+            body.put("healthchecks", config.healthchecks());
+        }
+        if (body.isEmpty()) {
+            return false;
+        }
+        KongResponse response = send(HttpMethod.PATCH, "/upstreams/" + segment(name), body, true);
+        if (!isSuccess(response.status())) {
+            throw error("reconcile config of upstream [" + name + "]", response);
+        }
+        return true;
+    }
+
+    private static boolean jsonEquals(Object expected, Object actual) {
+        return JsonCodec.write(expected).equals(JsonCodec.write(actual));
     }
 
     @Override
@@ -187,8 +229,19 @@ public class KongAdminClient implements KongGateway {
         for (JsonNode tag : root.path("tags")) {
             tags.add(tag.asText());
         }
-        return Optional.of(
-                new UpstreamInfo(root.path("id").asText(""), root.path("name").asText(name), tags));
+        return Optional.of(new UpstreamInfo(
+                root.path("id").asText(""),
+                root.path("name").asText(name),
+                tags,
+                textOrNull(root, "algorithm"),
+                textOrNull(root, "hash_on"),
+                textOrNull(root, "hash_fallback"),
+                textOrNull(root, "hash_on_header"),
+                textOrNull(root, "hash_fallback_header"),
+                root.path("slots").isNumber() ? root.path("slots").asInt() : null,
+                root.path("healthchecks").isObject()
+                        ? JsonCodec.MAPPER.convertValue(root.path("healthchecks"), Map.class)
+                        : null));
     }
 
     @Override
@@ -218,6 +271,7 @@ public class KongAdminClient implements KongGateway {
         putIfNotNull(body, "hash_fallback", config.hashFallback());
         putIfNotNull(body, "hash_on_header", config.hashOnHeader());
         putIfNotNull(body, "hash_fallback_header", config.hashFallbackHeader());
+        putIfNotNull(body, "slots", config.slots());
         putIfNotNull(body, "healthchecks", config.healthchecks());
     }
 
@@ -225,6 +279,11 @@ public class KongAdminClient implements KongGateway {
         if (value != null) {
             body.put(key, value);
         }
+    }
+
+    private static String textOrNull(JsonNode root, String field) {
+        JsonNode node = root.path(field);
+        return node.isTextual() && !node.asText().isEmpty() ? node.asText() : null;
     }
 
     private static String nextPath(JsonNode root, String upstream) {

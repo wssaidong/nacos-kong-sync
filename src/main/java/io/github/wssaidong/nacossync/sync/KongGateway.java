@@ -12,7 +12,11 @@ import java.util.Optional;
  */
 public interface KongGateway {
 
-    void ensureUpstream(String name, UpstreamConfig config, String subscriptionName);
+    /**
+     * 确保 upstream 存在且归本订阅管理。reconcileConfig 为 true 时按白名单字段与 Kong
+     * 实际值对账并 PATCH(issue 12);返回本轮是否检测到配置漂移。
+     */
+    boolean ensureUpstream(String name, UpstreamConfig config, String subscriptionName, boolean reconcileConfig);
 
     Map<String, Target> listTargets(String upstream);
 

@@ -480,6 +480,26 @@ class SyncEngineTest {
     }
 
     @Test
+    void upstreamConfigDriftIsReportedInStatus() {
+        FakeSource source = new FakeSource();
+        source.instances = List.of(new Instance("10.0.0.1", 8001, 1.0, true, true));
+        FakeGateway gateway = new FakeGateway();
+        gateway.nextDrift = true;
+        SyncEngine engine = engine(
+                subscription(300),
+                registry(RegistryTransport.POLL),
+                kongCluster(false),
+                source,
+                gateway,
+                new AtomicLong(1000));
+
+        engine.reconcileNow("demo-svc");
+
+        assertThat(engine.status().services().get(0).upstreamDriftAt()).isNotNull();
+        engine.close();
+    }
+
+    @Test
     void pollEngineStartsWithInitialReconcileAndWatchIsSkipped() throws Exception {
         FakeSource source = new FakeSource();
         source.instances = List.of(new Instance("10.0.0.1", 8001, 1.0, true, true));
