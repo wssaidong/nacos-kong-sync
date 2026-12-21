@@ -46,12 +46,14 @@ public class KongAdminClient implements KongGateway {
     private final RestClient restClient;
     private final Semaphore concurrency = new Semaphore(MAX_CONCURRENT_REQUESTS);
     private final String baseUrl;
+    private final String workspacePrefix;
     private volatile long authBlockedUntilNanos;
 
     public KongAdminClient(KongCluster cluster, SecretLookup secrets) {
         this.cluster = cluster;
         this.secrets = secrets;
         this.baseUrl = stripTrailingSlash(cluster.adminUrl());
+        this.workspacePrefix = workspacePrefix(cluster.workspace());
         var jdkClient = HttpClients.create(cluster.timeoutSec(), cluster.tlsInsecureSkipVerify());
         var factory = new JdkClientHttpRequestFactory(jdkClient);
         factory.setReadTimeout(Duration.ofSeconds(cluster.timeoutSec() <= 0 ? 10 : cluster.timeoutSec()));
@@ -300,7 +302,7 @@ public class KongAdminClient implements KongGateway {
     }
 
     private KongResponse execute(HttpMethod method, String path, String payload) {
-        URI uri = URI.create(baseUrl + path);
+        URI uri = URI.create(baseUrl + withWorkspace(path));
         RestClient.RequestBodySpec spec = restClient.method(method).uri(uri);
         applyAuth(spec);
         if (payload != null) {
@@ -373,6 +375,20 @@ public class KongAdminClient implements KongGateway {
             value = value.substring(0, value.length() - 1);
         }
         return value;
+    }
+
+    private static String workspacePrefix(String workspace) {
+        if (workspace == null || workspace.isBlank()) {
+            return "";
+        }
+        return "/" + URLUtil.encodeAll(workspace.trim());
+    }
+
+    private String withWorkspace(String path) {
+        if (workspacePrefix.isEmpty() || path.equals(workspacePrefix) || path.startsWith(workspacePrefix + "/")) {
+            return path;
+        }
+        return workspacePrefix + path;
     }
 
     private record KongResponse(int status, String body) {}

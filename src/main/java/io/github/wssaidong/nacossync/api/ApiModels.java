@@ -27,6 +27,7 @@ public final class ApiModels {
     public record KongClusterRequest(
             String name,
             String adminUrl,
+            String workspace,
             String authHeader,
             String secretEnv,
             Boolean readonly,
@@ -223,6 +224,7 @@ public final class ApiModels {
     public record KongClusterView(
             String name,
             String adminUrl,
+            String workspace,
             String authHeader,
             String secretEnv,
             int timeoutSec,
@@ -234,6 +236,7 @@ public final class ApiModels {
             return new KongClusterView(
                     cluster.name(),
                     cluster.adminUrl(),
+                    cluster.workspace(),
                     cluster.authHeader(),
                     cluster.secretEnv(),
                     cluster.timeoutSec(),

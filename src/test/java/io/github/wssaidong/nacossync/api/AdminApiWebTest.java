@@ -145,6 +145,57 @@ class AdminApiWebTest {
     }
 
     @Test
+    void kongClusterWorkspaceIsValidatedAndPersisted() throws Exception {
+        postJson("/api/v1/kong-clusters", Map.of("name", "kong-ws", "admin_url", kong.url(), "workspace", "bad ws"))
+                .andExpect(status().isBadRequest());
+        postJson("/api/v1/kong-clusters", Map.of("name", "kong-ws", "admin_url", kong.url(), "workspace", "a..b"))
+                .andExpect(status().isBadRequest());
+        postJson("/api/v1/kong-clusters", Map.of("name", "kong-ws", "admin_url", kong.url(), "workspace", "a/b"))
+                .andExpect(status().isBadRequest());
+
+        kong.setWorkspace("team-a");
+        postJson("/api/v1/kong-clusters", Map.of("name", "kong-ws", "admin_url", kong.url(), "workspace", " team-a "))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.workspace").value("team-a"));
+        mockMvc.perform(get("/api/v1/kong-clusters/kong-ws").header(KEY_HEADER, KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.workspace").value("team-a"));
+        mockMvc.perform(get("/api/v1/kong-clusters/kong-ws/status").header(KEY_HEADER, KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.connected").value(true));
+
+        kong.setWorkspace("team-b");
+        mockMvc.perform(put("/api/v1/kong-clusters/kong-ws")
+                        .header(KEY_HEADER, KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(JsonCodec.write(Map.of("workspace", "team-b"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.workspace").value("team-b"));
+
+        mockMvc.perform(put("/api/v1/kong-clusters/kong-ws")
+                        .header(KEY_HEADER, KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(JsonCodec.write(Map.of("readonly", true))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.workspace").value("team-b"))
+                .andExpect(jsonPath("$.data.readonly").value(true));
+        mockMvc.perform(get("/api/v1/kong-clusters/kong-ws/status").header(KEY_HEADER, KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.connected").value(true));
+
+        mockMvc.perform(put("/api/v1/kong-clusters/kong-ws")
+                        .header(KEY_HEADER, KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(JsonCodec.write(Map.of("workspace", " "))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.workspace").doesNotExist());
+        kong.setWorkspace(null);
+        mockMvc.perform(get("/api/v1/kong-clusters/kong-ws/status").header(KEY_HEADER, KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.connected").value(true));
+    }
+
+    @Test
     void registryValidationAndCredentialFailures() throws Exception {
         postJson("/api/v1/registries", Map.of("name", "Bad", "addresses", List.of(nacos.address())))
                 .andExpect(status().isBadRequest());

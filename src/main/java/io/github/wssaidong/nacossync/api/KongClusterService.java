@@ -114,6 +114,9 @@ public class KongClusterService {
     private static KongCluster toCluster(String name, KongClusterRequest request, KongCluster existing) {
         String adminUrl = Validators.adminUrl(
                 request.adminUrl() == null && existing != null ? existing.adminUrl() : request.adminUrl());
+        String workspace = request.workspace() != null || existing == null
+                ? Validators.workspace(request.workspace())
+                : existing.workspace();
         String authHeader = normalizeSecretName(
                 request.authHeader() == null && existing != null ? existing.authHeader() : request.authHeader(),
                 "auth_header");
@@ -139,7 +142,8 @@ public class KongClusterService {
                 Validators.timeoutSec(timeout, 10),
                 Boolean.TRUE.equals(tls),
                 Boolean.TRUE.equals(readonly),
-                existing == null ? null : existing.version());
+                existing == null ? null : existing.version(),
+                workspace);
     }
 
     private static String normalizeSecretName(String value, String field) {
@@ -177,6 +181,7 @@ public class KongClusterService {
                 cluster.timeoutSec(),
                 cluster.tlsInsecureSkipVerify(),
                 cluster.readonly(),
-                version);
+                version,
+                cluster.workspace());
     }
 }

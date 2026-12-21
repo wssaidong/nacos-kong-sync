@@ -31,6 +31,7 @@ final class TestBackends {
         private final AtomicInteger sequence = new AtomicInteger();
         private volatile String version = "3.9.2";
         private volatile boolean failRoot;
+        private volatile String workspace;
 
         void start() throws IOException {
             server.setDispatcher(new Dispatcher() {
@@ -49,6 +50,10 @@ final class TestBackends {
         String url() {
             String value = server.url("/").toString();
             return value.endsWith("/") ? value.substring(0, value.length() - 1) : value;
+        }
+
+        void setWorkspace(String workspace) {
+            this.workspace = workspace;
         }
 
         void setVersion(String version) {
@@ -85,6 +90,7 @@ final class TestBackends {
             String rawPath = request.getPath();
             int query = rawPath.indexOf('?');
             String path = query < 0 ? rawPath : rawPath.substring(0, query);
+            path = stripWorkspace(path);
             try {
                 if (path.equals("/") && method.equals("GET")) {
                     if (failRoot) {
@@ -109,6 +115,14 @@ final class TestBackends {
             } catch (RuntimeException e) {
                 return new MockResponse().setResponseCode(500).setBody(e.getMessage());
             }
+        }
+
+        private String stripWorkspace(String path) {
+            String prefix = workspace == null || workspace.isBlank() ? "" : "/" + workspace;
+            if (prefix.isEmpty() || !(path.equals(prefix) || path.startsWith(prefix + "/"))) {
+                return path;
+            }
+            return path.length() == prefix.length() ? "/" : path.substring(prefix.length());
         }
 
         private MockResponse handleUpstream(String method, String path, RecordedRequest request) {

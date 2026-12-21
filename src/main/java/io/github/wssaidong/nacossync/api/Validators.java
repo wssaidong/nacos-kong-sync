@@ -96,6 +96,17 @@ final class Validators {
         return value;
     }
 
+    static String workspace(String workspace) {
+        if (workspace == null || workspace.isBlank()) {
+            return null;
+        }
+        String value = workspace.trim();
+        if (!value.matches("[A-Za-z0-9._-]+") || value.contains("..")) {
+            throw ApiException.badRequest("workspace must contain only letters, digits, dots, underscores and hyphens");
+        }
+        return value;
+    }
+
     static int timeoutSec(Integer timeoutSec, int defaultValue) {
         int value = timeoutSec == null ? defaultValue : timeoutSec;
         if (value < 1 || value > 300) {

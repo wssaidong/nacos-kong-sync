@@ -37,9 +37,10 @@ public class KongClusterRepository {
 
     public void insert(KongCluster cluster) {
         jdbc.update(
-                "INSERT INTO kong_clusters(name, admin_url, auth_header, secret_env, readonly, options, version) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO kong_clusters(name, admin_url, workspace, auth_header, secret_env, readonly, options, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 cluster.name(),
                 cluster.adminUrl(),
+                cluster.workspace(),
                 cluster.authHeader(),
                 cluster.secretEnv(),
                 cluster.readonly() ? 1 : 0,
@@ -49,8 +50,9 @@ public class KongClusterRepository {
 
     public void update(KongCluster cluster) {
         jdbc.update(
-                "UPDATE kong_clusters SET admin_url = ?, auth_header = ?, secret_env = ?, readonly = ?, options = ?, version = ?, updated_at = datetime('now') WHERE name = ?",
+                "UPDATE kong_clusters SET admin_url = ?, workspace = ?, auth_header = ?, secret_env = ?, readonly = ?, options = ?, version = ?, updated_at = datetime('now') WHERE name = ?",
                 cluster.adminUrl(),
+                cluster.workspace(),
                 cluster.authHeader(),
                 cluster.secretEnv(),
                 cluster.readonly() ? 1 : 0,
@@ -79,7 +81,8 @@ public class KongClusterRepository {
                 options.timeoutSecOrDefault(),
                 options.tlsInsecure(),
                 rs.getInt("readonly") == 1,
-                rs.getString("version"));
+                rs.getString("version"),
+                rs.getString("workspace"));
     }
 
     private record Options(
