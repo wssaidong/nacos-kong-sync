@@ -7,6 +7,7 @@ public enum ServiceState {
     PENDING("pending"),
     SYNCED("synced"),
     EMPTY("empty"),
+    DRAINING("draining"),
     DRAINED("drained"),
     ERROR("error"),
     UNCONFIGURED("unconfigured"),

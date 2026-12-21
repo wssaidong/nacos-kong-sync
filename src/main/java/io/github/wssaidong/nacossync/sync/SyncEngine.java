@@ -28,7 +28,6 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.LongSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -336,6 +335,10 @@ public class SyncEngine implements AutoCloseable {
             handleEmpty(runtime, desired.reason(), now);
             return;
         }
+        if (runtime.drainStartedAt >= 0) {
+            runtime.drainStartedAt = -1;
+            LOGGER.info("service [{}] got instances again during drain, canceling drain", runtime.service);
+        }
         runtime.emptyFirstSeen = -1;
         runtime.emptyConfirmed = -1;
         runtime.drained = false;
@@ -406,6 +409,10 @@ public class SyncEngine implements AutoCloseable {
         runtime.lastReconcileAt = Instant.now();
         runtime.error = null;
         runtime.backoffAttempt = 0;
+        if (runtime.drainStartedAt >= 0) {
+            checkDrainElapsed(runtime, actual, reason, now);
+            return;
+        }
         if (actual.isEmpty()) {
             runtime.reason = reason;
             runtime.state = runtime.drained ? ServiceState.DRAINED : ServiceState.EMPTY;
@@ -447,7 +454,7 @@ public class SyncEngine implements AutoCloseable {
         long graceNanos =
                 subscription.emptyGraceSec() <= 0 ? 0 : TimeUnit.SECONDS.toNanos(subscription.emptyGraceSec());
         if (graceNanos == 0 || now - runtime.emptyConfirmed >= graceNanos) {
-            drain(runtime, actual);
+            drain(runtime, actual, now);
             return;
         }
         runtime.state = ServiceState.EMPTY;
@@ -455,23 +462,53 @@ public class SyncEngine implements AutoCloseable {
         touchSuccess(runtime);
     }
 
-    private void drain(ServiceRuntime runtime, Map<String, Target> actual) {
-        for (Target target : actual.values()) {
-            try {
-                gateway.removeTarget(runtime.upstream, target.id());
-            } catch (KongNotFoundException ignored) {
-                // 别人已经删了,当作完成
-            }
+    private void drain(ServiceRuntime runtime, Map<String, Target> actual, long now) {
+        int drainSec = subscription.syncPolicy().effectiveDrainSec();
+        if (drainSec <= 0) {
+            TargetDrain.removeNow(runtime.upstream, gateway, actual);
+            runtime.actual = List.of();
+            runtime.drained = true;
+            runtime.state = ServiceState.DRAINED;
+            runtime.lastReconcileAt = Instant.now();
+            LOGGER.info(
+                    "service [{}] drained {} targets after empty grace of {}s",
+                    runtime.service,
+                    actual.size(),
+                    subscription.emptyGraceSec());
+            touchSuccess(runtime);
+            return;
         }
-        runtime.actual = List.of();
-        runtime.drained = true;
-        runtime.state = ServiceState.DRAINED;
+        TargetDrain.zeroWeights(runtime.upstream, gateway, actual);
+        runtime.drainStartedAt = now;
+        runtime.state = ServiceState.DRAINING;
         runtime.lastReconcileAt = Instant.now();
         LOGGER.info(
-                "service [{}] drained {} targets after empty grace of {}s",
+                "service [{}] zeroed {} targets, waiting drain_sec of {}s before delete",
                 runtime.service,
                 actual.size(),
-                subscription.emptyGraceSec());
+                drainSec);
+        scheduleRetry(runtime.service, drainSec * 1000L);
+        touchSuccess(runtime);
+    }
+
+    /** 摘流等待结束:DELETE 全部 target。计时独立于 empty_grace_sec(issue 14)。 */
+    private void checkDrainElapsed(ServiceRuntime runtime, Map<String, Target> actual, String reason, long now) {
+        long drainNanos = TimeUnit.SECONDS.toNanos(subscription.syncPolicy().effectiveDrainSec());
+        long elapsed = now - runtime.drainStartedAt;
+        if (elapsed < drainNanos) {
+            runtime.state = ServiceState.DRAINING;
+            scheduleRetry(runtime.service, nanosToMillis(drainNanos - elapsed));
+            touchSuccess(runtime);
+            return;
+        }
+        TargetDrain.removeNow(runtime.upstream, gateway, actual);
+        runtime.actual = List.of();
+        runtime.drained = true;
+        runtime.drainStartedAt = -1;
+        runtime.state = ServiceState.DRAINED;
+        runtime.reason = reason;
+        runtime.lastReconcileAt = Instant.now();
+        LOGGER.info("service [{}] drained {} targets after drain_sec", runtime.service, actual.size());
         touchSuccess(runtime);
     }
 
@@ -645,6 +682,7 @@ public class SyncEngine implements AutoCloseable {
             case "unconfigured" -> 6;
             case "disabled" -> 5;
             case "drained" -> 4;
+            case "draining" -> 3;
             case "empty" -> 3;
             case "pending" -> 2;
             case "synced" -> 1;
@@ -735,46 +773,6 @@ public class SyncEngine implements AutoCloseable {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             workers.shutdownNow();
-        }
-    }
-
-    private final class ServiceRuntime {
-        private final String service;
-        private final String upstream;
-        private final ReentrantLock lock = new ReentrantLock();
-        private ServiceState state = ServiceState.PENDING;
-        private String reason;
-        private List<DesiredTarget> desired = List.of();
-        private List<ActualTarget> actual = List.of();
-        private Instant lastReconcileAt;
-        private Instant lastSuccessAt;
-        private String error;
-        private int pendingWrites;
-        private int consecutiveWrites;
-        private int backoffAttempt;
-        private boolean drained;
-        private long emptyFirstSeen = -1;
-        private long emptyConfirmed = -1;
-        private Instant lastUpstreamDriftAt;
-
-        private ServiceRuntime(String service, String upstream) {
-            this.service = service;
-            this.upstream = upstream;
-        }
-
-        private ServiceStatus snapshot() {
-            return new ServiceStatus(
-                    service,
-                    upstream,
-                    state.code(),
-                    reason,
-                    List.copyOf(desired),
-                    List.copyOf(actual),
-                    lastReconcileAt == null ? null : lastReconcileAt.toString(),
-                    lastSuccessAt == null ? null : lastSuccessAt.toString(),
-                    error,
-                    pendingWrites,
-                    lastUpstreamDriftAt == null ? null : lastUpstreamDriftAt.toString());
         }
     }
 }

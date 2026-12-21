@@ -500,6 +500,93 @@ class SyncEngineTest {
     }
 
     @Test
+    void gracefulDrainZeroesFirstThenDeletesAfterDrainSec() {
+        Subscription subscription = new Subscription(
+                "sub-a",
+                "kong-a",
+                "reg-a",
+                "public",
+                "DEFAULT_GROUP",
+                List.of(ServiceRef.of("demo-svc")),
+                false,
+                UpstreamConfig.EMPTY,
+                0,
+                true,
+                false,
+                new SyncPolicy(null, null, null, null, 30, null));
+        FakeSource source = new FakeSource();
+        source.instances = List.of(new Instance("10.0.0.1", 8001, 1.0, true, true));
+        FakeGateway gateway = new FakeGateway();
+        AtomicLong clock = new AtomicLong(1000);
+        SyncEngine engine =
+                engine(subscription, registry(RegistryTransport.POLL), kongCluster(false), source, gateway, clock);
+
+        engine.reconcileNow("demo-svc");
+        assertThat(state(engine)).isEqualTo("synced");
+
+        source.instances = List.of();
+        engine.reconcileNow("demo-svc");
+        assertThat(state(engine)).isEqualTo("empty");
+
+        clock.addAndGet(6_000_000_000L);
+        engine.reconcileNow("demo-svc");
+
+        assertThat(gateway.removed).isEmpty();
+        assertThat(gateway.patched)
+                .containsExactly(new FakeGateway.Patched("nacos.reg-a.public.demo-svc", "generated-1", 0));
+        assertThat(state(engine)).isEqualTo("draining");
+
+        clock.addAndGet(31_000_000_000L);
+        engine.reconcileNow("demo-svc");
+
+        assertThat(gateway.removed).hasSize(1);
+        assertThat(state(engine)).isEqualTo("drained");
+        engine.close();
+    }
+
+    @Test
+    void drainIsCanceledWhenInstancesReturn() {
+        Subscription subscription = new Subscription(
+                "sub-a",
+                "kong-a",
+                "reg-a",
+                "public",
+                "DEFAULT_GROUP",
+                List.of(ServiceRef.of("demo-svc")),
+                false,
+                UpstreamConfig.EMPTY,
+                0,
+                true,
+                false,
+                new SyncPolicy(null, null, null, null, 60, null));
+        FakeSource source = new FakeSource();
+        source.instances = List.of(new Instance("10.0.0.1", 8001, 1.0, true, true));
+        FakeGateway gateway = new FakeGateway();
+        AtomicLong clock = new AtomicLong(1000);
+        SyncEngine engine =
+                engine(subscription, registry(RegistryTransport.POLL), kongCluster(false), source, gateway, clock);
+
+        engine.reconcileNow("demo-svc");
+        assertThat(state(engine)).isEqualTo("synced");
+
+        source.instances = List.of();
+        engine.reconcileNow("demo-svc");
+        assertThat(state(engine)).isEqualTo("empty");
+
+        clock.addAndGet(6_000_000_000L);
+        engine.reconcileNow("demo-svc");
+        assertThat(state(engine)).isEqualTo("draining");
+
+        source.instances = List.of(new Instance("10.0.0.1", 8001, 1.0, true, true));
+        engine.reconcileNow("demo-svc");
+
+        assertThat(state(engine)).isEqualTo("synced");
+        assertThat(gateway.added).hasSize(1);
+        assertThat(gateway.removed).isEmpty();
+        engine.close();
+    }
+
+    @Test
     void pollEngineStartsWithInitialReconcileAndWatchIsSkipped() throws Exception {
         FakeSource source = new FakeSource();
         source.instances = List.of(new Instance("10.0.0.1", 8001, 1.0, true, true));
