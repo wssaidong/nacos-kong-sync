@@ -2,6 +2,19 @@
 
 本文件记录所有对用户有影响的变更。格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## [0.2.0] - 2026-12-21
+
+### Added
+
+- 订阅级同步策略 `sync_policy`(JSON 配置列)：权重换算策略（缩放/原值/归一化/固定值，gh-18）、实例过滤规则（metadata/cluster include/exclude，gh-17）、target 级 tags 规则（实例 metadata 前缀映射 + 固定标签，gh-11）、优雅摘流 `drain_sec`（gh-14）、upstream 配置收敛 `reconcile_upstream_config`（gh-12）；全部缺省时保持既有行为。
+- Kong target 级 tags 下发与解析：仅订阅配置 tags 规则时纳入期望/实际 diff，避免误伤外部标签（gh-11）。
+- upstream 配置漂移收敛：可选开启后对 algorithm/hash 系列字段/healthchecks/slots 白名单逐项比对，漂移合并为一次 PATCH，状态暴露 `upstream_drift_at`（gh-12）。
+- 优雅摘流：进入 DRAINING 状态先下发 weight=0（配合权重策略可先零权重再删除），实例回归自动取消摘流，超时后 DELETE（gh-14）。
+- 实例来源可插拔：注册中心新增 `type`（nacos/http），http 类型走通用 HTTP 实例端点（`{base}/instances?service=` 与 `/services`），跳过 Nacos 探测与凭据校验；新增 `POST /registries/{name}/notify` 通知触发订阅同步（gh-13）。
+- Kong Enterprise workspace 支持：集群配置 `workspace`，Admin API 路径自动加 `/{workspace}` 前缀（gh-15）。
+- 单副本约束：数据目录 `.nks-lock` 文件锁，第二个实例启动即失败并提示持有者 pid，杜绝多副本同时执行对账（gh-16）。
+- target 变更历史：`RecordingKongGateway` 装饰器记录 add/patch/remove 事件（成功才写，失败不影响同步），查询接口 `GET /api/v1/subscriptions/{name}/events` 与行数上限（gh-19）。
+
 ## [0.1.0] - 2026-12-19
 
 ### Added
