@@ -12,6 +12,7 @@ public class NksProperties {
     private String dataDir = "./data";
     private String secretDir = "";
     private int listTtlSec = 60;
+    private int maxTargetEvents = 10000;
 
     public String getApiKey() {
         return apiKey;
@@ -43,5 +44,13 @@ public class NksProperties {
 
     public void setListTtlSec(int listTtlSec) {
         this.listTtlSec = listTtlSec <= 0 ? 60 : listTtlSec;
+    }
+
+    public int getMaxTargetEvents() {
+        return maxTargetEvents;
+    }
+
+    public void setMaxTargetEvents(int maxTargetEvents) {
+        this.maxTargetEvents = maxTargetEvents <= 0 ? 10000 : maxTargetEvents;
     }
 }

@@ -68,4 +68,12 @@ public class SubscriptionController {
     public ResponseEntity<ApiResponse<SubscriptionStatus>> status(@PathVariable String name) {
         return ApiResponses.ok(service.status(name));
     }
+
+    @GetMapping("/{name}/events")
+    public ResponseEntity<ApiResponse<ApiResponses.ListData<ApiModels.TargetEventView>>> events(
+            @PathVariable String name,
+            @RequestParam(value = "service", required = false) String serviceFilter,
+            @RequestParam(value = "limit", required = false) Integer limit) {
+        return ApiResponses.list(service.events(name, serviceFilter, limit));
+    }
 }

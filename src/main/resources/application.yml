@@ -29,6 +29,7 @@ nks:
   data-dir: ${NKS_DATA_DIR:./data}
   secret-dir: ${NKS_SECRET_DIR:}
   list-ttl-sec: ${NKS_LIST_TTL_SEC:60}
+  max-target-events: ${NKS_MAX_TARGET_EVENTS:10000}
 
 logging:
   level:

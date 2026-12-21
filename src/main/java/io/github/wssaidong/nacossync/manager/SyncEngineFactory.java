@@ -1,5 +1,6 @@
 package io.github.wssaidong.nacossync.manager;
 
+import io.github.wssaidong.nacossync.config.NksProperties;
 import io.github.wssaidong.nacossync.domain.KongCluster;
 import io.github.wssaidong.nacossync.domain.Registry;
 import io.github.wssaidong.nacossync.domain.Subscription;
@@ -11,8 +12,10 @@ import io.github.wssaidong.nacossync.registry.NacosInstanceSource;
 import io.github.wssaidong.nacossync.registry.NacosNotifier;
 import io.github.wssaidong.nacossync.registry.NacosNotifierFactory;
 import io.github.wssaidong.nacossync.secrets.SecretLookup;
+import io.github.wssaidong.nacossync.store.TargetEventRepository;
 import io.github.wssaidong.nacossync.sync.InstanceSource;
 import io.github.wssaidong.nacossync.sync.KongGateway;
+import io.github.wssaidong.nacossync.sync.RecordingKongGateway;
 import io.github.wssaidong.nacossync.sync.SyncEngine;
 import java.util.Map;
 import java.util.Optional;
@@ -27,11 +30,20 @@ public class SyncEngineFactory {
     private final NacosNotifierFactory notifierFactory;
     private final SecretLookup secrets;
     private final SyncMetrics metrics;
+    private final TargetEventRepository targetEvents;
+    private final NksProperties properties;
 
-    public SyncEngineFactory(NacosNotifierFactory notifierFactory, SecretLookup secrets, SyncMetrics metrics) {
+    public SyncEngineFactory(
+            NacosNotifierFactory notifierFactory,
+            SecretLookup secrets,
+            SyncMetrics metrics,
+            TargetEventRepository targetEvents,
+            NksProperties properties) {
         this.notifierFactory = notifierFactory;
         this.secrets = secrets;
         this.metrics = metrics;
+        this.targetEvents = targetEvents;
+        this.properties = properties;
     }
 
     public SyncEngine create(Subscription subscription, Registry registry, KongCluster cluster) {
@@ -40,7 +52,12 @@ public class SyncEngineFactory {
         NacosNotifier notifier = createNotifierIfPush(subscription, registry, credentials);
         InstanceSource source = new NacosInstanceSource(
                 registry, subscription.namespace(), subscription.group(), credentials, notifier);
-        KongGateway gateway = new KongAdminClient(cluster, secrets);
+        KongGateway gateway = new RecordingKongGateway(
+                new KongAdminClient(cluster, secrets),
+                targetEvents,
+                subscription.name(),
+                resolved,
+                properties.getMaxTargetEvents());
         return new SyncEngine(subscription, registry, cluster, resolved, source, gateway, metrics, System::nanoTime);
     }
 

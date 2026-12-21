@@ -9,6 +9,7 @@ import io.github.wssaidong.nacossync.domain.SyncPolicy;
 import io.github.wssaidong.nacossync.domain.TargetTagRule;
 import io.github.wssaidong.nacossync.domain.UpstreamConfig;
 import io.github.wssaidong.nacossync.domain.Vport;
+import io.github.wssaidong.nacossync.store.TargetEvent;
 import io.github.wssaidong.nacossync.sync.SubscriptionStatus;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -377,6 +378,33 @@ public final class ApiModels {
             boolean tlsInsecureSkipVerify,
             String error,
             List<SubscriptionStatus> subscriptions) {}
+
+    public record TargetEventView(
+            long id,
+            String subscription,
+            String service,
+            String upstream,
+            String action,
+            String target,
+            String targetId,
+            Integer weightBefore,
+            Integer weightAfter,
+            String createdAt) {
+
+        public static TargetEventView from(TargetEvent event) {
+            return new TargetEventView(
+                    event.id(),
+                    event.subscription(),
+                    event.service(),
+                    event.upstream(),
+                    event.action(),
+                    event.target(),
+                    event.targetId(),
+                    event.weightBefore(),
+                    event.weightAfter(),
+                    event.createdAt());
+        }
+    }
 
     public record TriggeredView(List<String> triggered) {}
 }

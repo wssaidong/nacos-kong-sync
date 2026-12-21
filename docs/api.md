@@ -157,6 +157,7 @@ Kong 集群状态示例：
 | `DELETE` | `/api/v1/subscriptions/{name}` | 删除；Kong 上 upstream/targets 保留 |
 | `POST` | `/api/v1/subscriptions/{name}/sync` | 立即触发对账；body 可带 `{"services": ["demo-svc"]}`，留空触发全部 |
 | `GET` | `/api/v1/subscriptions/{name}/status` | 每个服务的期望、实际、状态、最近时间与错误 |
+| `GET` | `/api/v1/subscriptions/{name}/events` | target 变更历史（add/patch/remove、前后权重、时间）；可按 `service` 过滤，`limit` 默认 100、上限 1000，按时间倒序 |
 
 状态响应示例：
 
