@@ -52,6 +52,7 @@ class StorePersistenceTest {
                         "V1__init.sql",
                         "V2__add_discover_all.sql",
                         "V3__add_sync_policy.sql",
+                        "V4__add_workspace.sql",
                         "V6__add_registry_type.sql");
         String mode = jdbc.queryForObject("PRAGMA journal_mode", String.class);
         assertThat(mode).isEqualToIgnoringCase("wal");
@@ -76,6 +77,29 @@ class StorePersistenceTest {
         assertThat(kongClusters.delete("kong-a")).isTrue();
         assertThat(kongClusters.findByName("kong-a")).isEmpty();
         assertThat(kongClusters.delete("missing")).isFalse();
+    }
+
+    @Test
+    void kongClusterWorkspaceRoundTrip() {
+        KongCluster workspace = new KongCluster(
+                "kong-ws",
+                "http://127.0.0.1:8001",
+                "Kong-Admin-Token",
+                "KONG_TOKEN",
+                15,
+                true,
+                true,
+                "3.9.2",
+                "Team-A");
+        kongClusters.insert(workspace);
+        assertThat(kongClusters.findByName("kong-ws")).contains(workspace);
+
+        KongCluster blank =
+                new KongCluster("kong-ws", "http://127.0.0.1:8002", null, null, 15, true, true, "3.9.2", "  ");
+        kongClusters.update(blank);
+        assertThat(kongClusters.findByName("kong-ws"))
+                .contains(
+                        new KongCluster("kong-ws", "http://127.0.0.1:8002", null, null, 15, true, true, "3.9.2", null));
     }
 
     @Test

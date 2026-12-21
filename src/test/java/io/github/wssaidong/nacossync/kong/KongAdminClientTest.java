@@ -40,6 +40,10 @@ class KongAdminClientTest {
                 "kong-a", server.url("/").toString(), authHeader, secretEnv, 5, false, readonly, "3.9.2");
     }
 
+    private KongCluster workspaceCluster(String workspace) {
+        return new KongCluster("kong-ws", server.url("/").toString(), null, null, 5, false, false, "3.9.2", workspace);
+    }
+
     private KongAdminClient client() {
         return new KongAdminClient(cluster(null, null, false), secrets);
     }
@@ -335,5 +339,46 @@ class KongAdminClientTest {
         server.shutdown();
         assertThatThrownBy(() -> new KongAdminClient(cluster, secrets).findUpstream("u"))
                 .isInstanceOf(KongRequestException.class);
+    }
+
+    @Test
+    void workspaceIsPrefixedOnEveryRequestPath() throws Exception {
+        KongCluster cluster = workspaceCluster("team-a");
+        server.enqueue(new MockResponse().setBody("{\"version\":\"3.9.2\"}"));
+        assertThat(KongAdminClient.detectVersion(cluster, secrets)).isEqualTo("3.9.2");
+        assertThat(server.takeRequest().getPath()).isEqualTo("/team-a/");
+
+        server.enqueue(new MockResponse().setBody("{\"id\":\"u1\",\"name\":\"u\",\"tags\":[]}"));
+        assertThat(new KongAdminClient(cluster, secrets).findUpstream("u")).isPresent();
+        assertThat(server.takeRequest().getPath()).isEqualTo("/team-a/upstreams/u");
+
+        server.enqueue(new MockResponse().setResponseCode(201).setBody("{}"));
+        new KongAdminClient(cluster, secrets).addTarget("u", "10.0.0.1:8001", 100, List.of());
+        RecordedRequest post = server.takeRequest();
+        assertThat(post.getMethod()).isEqualTo("POST");
+        assertThat(post.getPath()).isEqualTo("/team-a/upstreams/u/targets");
+    }
+
+    @Test
+    void workspacePaginationNextPathIsNotPrefixedTwice() throws Exception {
+        KongCluster cluster = workspaceCluster("team-a");
+        server.enqueue(new MockResponse()
+                .setBody("{\"data\":[],\"next\":\""
+                        + server.url("/team-a/upstreams/u/targets?size=1000&offset=abc")
+                        + "\"}"));
+        server.enqueue(new MockResponse().setBody("{\"data\":[]}"));
+
+        assertThat(new KongAdminClient(cluster, secrets).listTargets("u")).isEmpty();
+
+        assertThat(server.takeRequest().getPath()).isEqualTo("/team-a/upstreams/u/targets?size=1000");
+        assertThat(server.takeRequest().getPath()).isEqualTo("/team-a/upstreams/u/targets?size=1000&offset=abc");
+    }
+
+    @Test
+    void blankWorkspaceKeepsDefaultPaths() throws Exception {
+        KongCluster cluster = workspaceCluster("  ");
+        server.enqueue(new MockResponse().setBody("{\"version\":\"3.9.2\"}"));
+        KongAdminClient.detectVersion(cluster, secrets);
+        assertThat(server.takeRequest().getPath()).isEqualTo("/");
     }
 }
