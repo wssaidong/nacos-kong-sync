@@ -46,8 +46,9 @@ public class RecordingKongGateway implements KongGateway {
     }
 
     @Override
-    public void ensureUpstream(String name, UpstreamConfig config, String subscriptionName) {
-        delegate.ensureUpstream(name, config, subscriptionName);
+    public boolean ensureUpstream(
+            String name, UpstreamConfig config, String subscriptionName, boolean reconcileConfig) {
+        return delegate.ensureUpstream(name, config, subscriptionName, reconcileConfig);
     }
 
     @Override
