@@ -53,6 +53,7 @@ class StorePersistenceTest {
                         "V2__add_discover_all.sql",
                         "V3__add_sync_policy.sql",
                         "V4__add_workspace.sql",
+                        "V5__add_target_events.sql",
                         "V6__add_registry_type.sql");
         String mode = jdbc.queryForObject("PRAGMA journal_mode", String.class);
         assertThat(mode).isEqualToIgnoringCase("wal");

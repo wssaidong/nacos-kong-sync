@@ -3,6 +3,7 @@ package io.github.wssaidong.nacossync.api;
 import io.github.wssaidong.nacossync.api.ApiModels.SubscriptionRequest;
 import io.github.wssaidong.nacossync.api.ApiModels.SubscriptionView;
 import io.github.wssaidong.nacossync.api.ApiModels.SyncRequest;
+import io.github.wssaidong.nacossync.api.ApiModels.TargetEventView;
 import io.github.wssaidong.nacossync.api.ApiModels.TriggeredView;
 import io.github.wssaidong.nacossync.domain.KongCluster;
 import io.github.wssaidong.nacossync.domain.Registry;
@@ -20,6 +21,8 @@ import io.github.wssaidong.nacossync.secrets.SecretLookup;
 import io.github.wssaidong.nacossync.store.KongClusterRepository;
 import io.github.wssaidong.nacossync.store.RegistryRepository;
 import io.github.wssaidong.nacossync.store.SubscriptionRepository;
+import io.github.wssaidong.nacossync.store.TargetEvent;
+import io.github.wssaidong.nacossync.store.TargetEventRepository;
 import io.github.wssaidong.nacossync.sync.SubscriptionStatus;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -34,12 +37,16 @@ import org.springframework.stereotype.Service;
 @Service
 public class SubscriptionService {
 
+    private static final int DEFAULT_EVENT_LIMIT = 100;
+    private static final int MAX_EVENT_LIMIT = 1000;
+
     private final SubscriptionRepository subscriptions;
     private final RegistryRepository registries;
     private final KongClusterRepository kongClusters;
     private final SubscriptionManager manager;
     private final SecretLookup secrets;
     private final AuditLogger audit;
+    private final TargetEventRepository targetEvents;
 
     public SubscriptionService(
             SubscriptionRepository subscriptions,
@@ -47,13 +54,15 @@ public class SubscriptionService {
             KongClusterRepository kongClusters,
             SubscriptionManager manager,
             SecretLookup secrets,
-            AuditLogger audit) {
+            AuditLogger audit,
+            TargetEventRepository targetEvents) {
         this.subscriptions = subscriptions;
         this.registries = registries;
         this.kongClusters = kongClusters;
         this.manager = manager;
         this.secrets = secrets;
         this.audit = audit;
+        this.targetEvents = targetEvents;
     }
 
     public List<SubscriptionView> list(String kongCluster, String registry) {
@@ -119,6 +128,17 @@ public class SubscriptionService {
     public SubscriptionStatus status(String name) {
         find(name);
         return manager.status(name).orElseThrow(() -> ApiException.notFound("subscription [" + name + "] not found"));
+    }
+
+    public List<TargetEventView> events(String name, String service, Integer limit) {
+        find(name);
+        int effective = limit == null ? DEFAULT_EVENT_LIMIT : Math.max(1, Math.min(limit, MAX_EVENT_LIMIT));
+        List<TargetEvent> rows = targetEvents.find(name, service, effective);
+        List<TargetEventView> views = new ArrayList<>(rows.size());
+        for (TargetEvent row : rows) {
+            views.add(TargetEventView.from(row));
+        }
+        return views;
     }
 
     public TriggeredView trigger(String name, SyncRequest request) {

@@ -439,6 +439,43 @@ class AdminApiWebTest {
     }
 
     @Test
+    void subscriptionEventsRecordedAndQueryable() throws Exception {
+        createKong("kong-a");
+        createRegistry("nacos-a");
+        nacos.setInstances(new Instance("10.0.0.1", 8001, 2.0, true, true));
+        postJson("/api/v1/subscriptions", subscription("sub-a", List.of("demo-svc")))
+                .andExpect(status().isCreated());
+        postJson("/api/v1/subscriptions/sub-a/sync", Map.of("services", List.of("demo-svc")))
+                .andExpect(status().isOk());
+        awaitSynced("sub-a");
+
+        mockMvc.perform(get("/api/v1/subscriptions/sub-a/events").header(KEY_HEADER, KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.items[0].subscription").value("sub-a"))
+                .andExpect(jsonPath("$.data.items[0].service").value("demo-svc"))
+                .andExpect(jsonPath("$.data.items[0].upstream").value("nacos.nacos-a.public.demo-svc"))
+                .andExpect(jsonPath("$.data.items[0].action").value("add"))
+                .andExpect(jsonPath("$.data.items[0].target").value("10.0.0.1:8001"))
+                .andExpect(jsonPath("$.data.items[0].weight_after").value(200))
+                .andExpect(jsonPath("$.data.items[0].created_at").isNotEmpty());
+        mockMvc.perform(get("/api/v1/subscriptions/sub-a/events?service=demo-svc")
+                        .header(KEY_HEADER, KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1));
+        mockMvc.perform(get("/api/v1/subscriptions/sub-a/events?service=other-svc")
+                        .header(KEY_HEADER, KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(0));
+        mockMvc.perform(get("/api/v1/subscriptions/sub-a/events?limit=5000").header(KEY_HEADER, KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1));
+        mockMvc.perform(get("/api/v1/subscriptions/missing/events").header(KEY_HEADER, KEY))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/v1/subscriptions/sub-a/events")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void subscriptionRequiresExistingReferencesAndValidServices() throws Exception {
         postJson(
                         "/api/v1/subscriptions",
