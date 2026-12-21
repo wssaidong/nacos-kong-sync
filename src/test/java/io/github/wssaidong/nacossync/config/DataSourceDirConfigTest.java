@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.mock.env.MockEnvironment;
 
 class DataSourceDirConfigTest {
@@ -20,7 +21,7 @@ class DataSourceDirConfigTest {
                 .withProperty("nks.data-dir", dataDir.toString())
                 .withProperty("spring.datasource.url", "jdbc:sqlite:" + dbParent.resolve("nks.db") + "?mode=rwc");
 
-        DataSourceDirConfig.createDirectories(environment);
+        DataSourceDirConfig.prepare(environment, new DefaultListableBeanFactory());
 
         assertThat(dataDir).isDirectory();
         assertThat(dbParent).isDirectory();
@@ -33,7 +34,7 @@ class DataSourceDirConfigTest {
                 .withProperty("nks.data-dir", dataDir.toString())
                 .withProperty("spring.datasource.url", "jdbc:sqlite::memory:");
 
-        DataSourceDirConfig.createDirectories(environment);
+        DataSourceDirConfig.prepare(environment, new DefaultListableBeanFactory());
 
         assertThat(dataDir).isDirectory();
     }
