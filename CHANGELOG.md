@@ -2,6 +2,15 @@
 
 本文件记录所有对用户有影响的变更。格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## [Unreleased]
+
+### Added
+
+- Helm Chart `charts/nacos-kong-sync`：Deployment（`strategy: Recreate`、强制 `replicaCount=1`）、Service、ServiceAccount、API Key Secret / `existingSecret`、凭据目录 Secret 挂载、SQLite PVC（支持 `existingClaim`、卸载保留）、Ingress、健康探测、Prometheus 指标说明、安全上下文（非 root、只读根文件系统）与完整的 values/README。
+- Helm 发布流水线 `.github/workflows/helm-publish.yml`：标签 `v*` 发布到 `oci://ghcr.io/wssaidong/charts`，校验 Chart 版本与 tag 一致；CI 增加 `./scripts/validate-helm.sh` 校验。
+- `scripts/validate-helm.sh`：`helm lint --strict` + 多组 values 渲染断言 + 非法配置（缺少 API Key、同时配置两种 API Key、空 `existingSecretKey`、多副本）失败校验。
+- README / README.zh-CN 补充 Helm 安装、GHCR OCI 示例与 Chart 文档链接，并补充环境变量 `NKS_MAX_TARGET_EVENTS`。
+
 ## [0.2.0] - 2026-12-21
 
 ### Added

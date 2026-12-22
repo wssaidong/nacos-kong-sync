@@ -75,6 +75,24 @@ docker run --rm -p 8080:8080 \
   nacos-kong-sync:local
 ```
 
+Helm：
+
+```bash
+kubectl create secret generic nacos-kong-sync-api-key \
+  --from-literal=api-key='replace-with-a-long-random-key'
+helm install nacos-kong-sync charts/nacos-kong-sync \
+  --set existingSecret=nacos-kong-sync-api-key
+```
+
+Chart 必须配置 API Key Secret；`existingSecret`、凭据目录挂载、持久化、Ingress 以及单副本/单 PVC 约束见 [Helm Chart README](charts/nacos-kong-sync/README.md)。打标签发布后，Chart 也会推送到 GHCR：
+
+```bash
+helm install nacos-kong-sync oci://ghcr.io/wssaidong/charts/nacos-kong-sync \
+  --version 0.2.0 \
+  --namespace nacos-kong-sync --create-namespace \
+  --set existingSecret=nacos-kong-sync-api-key
+```
+
 本地 Nacos 2.5.5 / 3.3.1 与 Kong 3.9.2（DB-backed）+ PostgreSQL：
 
 ```bash
@@ -97,6 +115,7 @@ docker compose -f compose/docker-compose.yml --profile app up -d --build
 | `NKS_LOG_LEVEL` | `INFO` | 日志级别 |
 | `NKS_LOG_FORMAT` | `ecs` | 结构化日志格式：`ecs` / `logstash` / `gelf` |
 | `NKS_LIST_TTL_SEC` | `60` | 预留的列表缓存 TTL 配置 |
+| `NKS_MAX_TARGET_EVENTS` | `10000` | 单订阅 target 变更事件保留上限 |
 
 ### 第一次使用
 
@@ -147,6 +166,7 @@ curl -sS -H 'X-API-Key: dev-key' http://127.0.0.1:8080/api/v1/subscriptions/demo
 - 管理 API：[docs/api.md](docs/api.md)、[docs/openapi.yaml](docs/openapi.yaml)
 - Higress Nacos 能力对照：[docs/higress-nacos-parity.md](docs/higress-nacos-parity.md)
 - 架构图（Mermaid）：[docs/architecture.md](docs/architecture.md)
+- Helm Chart：[charts/nacos-kong-sync/README.md](charts/nacos-kong-sync/README.md)
 - 贡献指南：[CONTRIBUTING.md](CONTRIBUTING.md)
 - 安全策略：[SECURITY.md](SECURITY.md)
 - 变更记录：[CHANGELOG.md](CHANGELOG.md)
@@ -184,6 +204,8 @@ src/main/resources/db/migration/  编号 SQL 迁移脚本
 src/main/resources/static/        Web 控制台静态资源(index.html、assets/*、favicon.svg)
 src/test/java/                     单元测试与 MockWebServer 集成测试
 compose/                           本地 Nacos/Kong PostgreSQL 联调环境
+charts/nacos-kong-sync/           Helm Chart（Deployment/Service/PVC/Secret/Ingress，OCI 发布）
+scripts/                           辅助校验脚本（Helm lint/template 校验）
 .devcontainer/                     Dev Container 配置
 docs/                              设计、API、证据文档
 probes/                            第一阶段实测探针(独立 Maven 模块,不参与生产构建)

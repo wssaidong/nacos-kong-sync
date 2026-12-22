@@ -1,0 +1,37 @@
+nacos-kong-sync {{ .Chart.AppVersion }} is being deployed in namespace {{ .Release.Namespace }}.
+
+1. Open the Web console / admin API (port-forward example):
+   kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "nacos-kong-sync.fullname" . }} 8080:{{ .Values.service.port }}
+   Then open http://127.0.0.1:8080/ and enter the API key.
+{{- if .Values.ingress.enabled }}
+
+   Ingress hosts are also enabled (see `kubectl get ingress` in namespace {{ .Release.Namespace }}).
+{{- end }}
+
+2. API key:
+{{- if .Values.existingSecret }}
+   Read key "{{ .Values.existingSecretKey }}" from existing Secret "{{ .Values.existingSecret }}":
+   kubectl --namespace {{ .Release.Namespace }} get secret {{ .Values.existingSecret }} -o jsonpath='{.data.{{ .Values.existingSecretKey }}}' | base64 --decode
+{{- else }}
+   Stored in the chart-managed Secret "{{ include "nacos-kong-sync.fullname" . }}":
+   kubectl --namespace {{ .Release.Namespace }} get secret {{ include "nacos-kong-sync.fullname" . }} -o jsonpath='{.data.{{ .Values.existingSecretKey }}}' | base64 --decode
+{{- end }}
+   Use it as the `X-API-Key` header for `/api/v1/*` and `/actuator/prometheus`.
+
+3. Single replica / persistence:
+   This component enforces replicaCount=1 because SQLite uses a data-directory lock.
+   {{- if .Values.persistence.existingClaim }}
+   It mounts existing PVC "{{ .Values.persistence.existingClaim }}" at /data.
+   {{- else if .Values.persistence.enabled }}
+   SQLite data is stored in PVC "{{ include "nacos-kong-sync.fullname" . }}-data" at /data (kept on uninstall when persistence.keepOnUninstall=true).
+   {{- else }}
+   Persistence is disabled: /data uses an emptyDir and is lost when the pod is recreated.
+   {{- end }}
+{{- if .Values.credentials.existingSecret }}
+
+4. Credentials directory:
+   Secret "{{ .Values.credentials.existingSecret }}" is mounted read-only at {{ .Values.credentials.mountPath }}.
+   Use file names (the Secret keys) as `secret_env` values when registering Kong/Nacos endpoints.
+{{- end }}
+
+Metrics note: `/actuator/prometheus` requires the `X-API-Key` header; configure Prometheus scraping with a custom header or an authenticated proxy.

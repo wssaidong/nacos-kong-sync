@@ -77,6 +77,24 @@ docker run --rm -p 8080:8080 \
   nacos-kong-sync:local
 ```
 
+Helm:
+
+```bash
+kubectl create secret generic nacos-kong-sync-api-key \
+  --from-literal=api-key='replace-with-a-long-random-key'
+helm install nacos-kong-sync charts/nacos-kong-sync \
+  --set existingSecret=nacos-kong-sync-api-key
+```
+
+The chart requires an API key Secret. See the [Helm chart README](charts/nacos-kong-sync/README.md) for `existingSecret`, credentials-directory mounting, persistence, Ingress, and the single-replica/single-PVC constraints. Once a tagged release is published, the chart is also available from GHCR:
+
+```bash
+helm install nacos-kong-sync oci://ghcr.io/wssaidong/charts/nacos-kong-sync \
+  --version 0.2.0 \
+  --namespace nacos-kong-sync --create-namespace \
+  --set existingSecret=nacos-kong-sync-api-key
+```
+
 Local Nacos 2.5.5 / 3.3.1 and Kong 3.9.2 (DB-backed) + PostgreSQL:
 
 ```bash
@@ -99,6 +117,7 @@ All compose accounts, passwords, and tokens are one-off local placeholders — d
 | `NKS_LOG_LEVEL` | `INFO` | Log level |
 | `NKS_LOG_FORMAT` | `ecs` | Structured log format: `ecs` / `logstash` / `gelf` |
 | `NKS_LIST_TTL_SEC` | `60` | Reserved list-cache TTL setting |
+| `NKS_MAX_TARGET_EVENTS` | `10000` | Per-subscription target change event retention limit |
 
 ### First Use
 
@@ -150,6 +169,7 @@ Most of the linked documents are currently written in Chinese.
 - Admin API: [docs/api.md](docs/api.md), [docs/openapi.yaml](docs/openapi.yaml)
 - Higress Nacos capability comparison: [docs/higress-nacos-parity.md](docs/higress-nacos-parity.md)
 - Architecture diagrams (Mermaid): [docs/architecture.md](docs/architecture.md)
+- Helm chart: [charts/nacos-kong-sync/README.md](charts/nacos-kong-sync/README.md)
 - Contributing guide: [CONTRIBUTING.md](CONTRIBUTING.md)
 - Security policy: [SECURITY.md](SECURITY.md)
 - Changelog: [CHANGELOG.md](CHANGELOG.md)
@@ -187,6 +207,8 @@ src/main/resources/db/migration/  numbered SQL migration scripts
 src/main/resources/static/        web console static assets (index.html, assets/*, favicon.svg)
 src/test/java/                     unit tests and MockWebServer integration tests
 compose/                           local Nacos/Kong/PostgreSQL integration environment
+charts/nacos-kong-sync/           Helm chart (Deployment/Service/PVC/Secret/Ingress, OCI publish)
+scripts/                           helper validation scripts (Helm lint/template checks)
 .devcontainer/                     dev container configuration
 docs/                              design, API, and evidence documents
 probes/                            stage-1 measurement probes (standalone Maven module, not part of the production build)

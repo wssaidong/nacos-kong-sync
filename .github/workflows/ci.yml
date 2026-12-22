@@ -26,6 +26,12 @@ jobs:
           cache: 'maven'
       - name: Build with Maven
         run: ./mvnw -B -ntp verify
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.17.0
+      - name: Validate Helm chart
+        run: ./scripts/validate-helm.sh
       - name: Validate Compose file
         run: docker compose -f compose/docker-compose.yml config -q
       - name: Build Docker image

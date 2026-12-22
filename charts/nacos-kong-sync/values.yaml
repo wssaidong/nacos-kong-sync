@@ -1,0 +1,138 @@
+# nacos-kong-sync Helm values
+
+# SQLite + data-directory file lock require exactly one replica.
+replicaCount: 1
+
+image:
+  repository: ghcr.io/wssaidong/nacos-kong-sync
+  # Defaults to Chart.appVersion when empty.
+  tag: ""
+  # Optional digest pin, for example sha256:...
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+  automountServiceAccountToken: false
+
+podAnnotations: {}
+podLabels: {}
+deploymentAnnotations: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  # Explicit numeric UID/GID: the Dockerfile uses a named user ("app"), and
+  # Kubernetes cannot verify runAsNonRoot for non-numeric image users.
+  runAsUser: 10001
+  runAsGroup: 10001
+  # fsGroup makes a mounted ReadWriteOnce volume (SQLite data + Nacos client cache) writable
+  # by the non-root container user.
+  fsGroup: 10001
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+
+# API key used for X-API-Key authentication (admin API, /actuator/prometheus and Web console login).
+# Configure exactly one of:
+#   - existingSecret: name of an existing Secret containing the API key (recommended)
+#   - apiKey: plain value rendered into a chart-managed Secret
+apiKey: ""
+existingSecret: ""
+existingSecretKey: "api-key"
+
+# Optional credentials directory mounted as NKS_SECRET_DIR.
+# Kong/Nacos secret_env entries refer to file names inside this Secret (no secret values in the DB).
+credentials:
+  existingSecret: ""
+  mountPath: /etc/nacos-kong-sync/secrets
+  # 0440 octal (group-readable via pod fsGroup)
+  defaultMode: 288
+
+config:
+  logLevel: INFO
+  logFormat: ecs
+  listTtlSec: 60
+  maxTargetEvents: 10000
+  javaOpts: "-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError -Djava.io.tmpdir=/tmp -Duser.home=/tmp"
+
+service:
+  type: ClusterIP
+  port: 8080
+  nodePort: ""
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: nacos-kong-sync.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+persistence:
+  enabled: true
+  # Use an existing PVC instead of creating one. When set, the chart mounts this claim.
+  existingClaim: ""
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+  size: 1Gi
+  annotations: {}
+  # Keep the SQLite PVC when the release is uninstalled to avoid accidental data loss.
+  keepOnUninstall: true
+
+probes:
+  startup:
+    enabled: true
+    path: /actuator/health
+    initialDelaySeconds: 5
+    periodSeconds: 5
+    timeoutSeconds: 5
+    failureThreshold: 30
+    successThreshold: 1
+  readiness:
+    enabled: true
+    path: /actuator/health
+    initialDelaySeconds: 5
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+    successThreshold: 1
+  liveness:
+    enabled: true
+    path: /actuator/health
+    initialDelaySeconds: 30
+    periodSeconds: 15
+    timeoutSeconds: 5
+    failureThreshold: 3
+    successThreshold: 1
+
+resources: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+extraEnv: []
+extraEnvFrom: []
+extraVolumes: []
+extraVolumeMounts: []
+
+terminationGracePeriodSeconds: 30

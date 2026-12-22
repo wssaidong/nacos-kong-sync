@@ -1,0 +1,21 @@
+apiVersion: v2
+name: nacos-kong-sync
+description: Sync Nacos service instances into Kong Upstreams and Targets, with a web console and consistency observability.
+type: application
+version: 0.2.0
+appVersion: "0.2.0"
+kubeVersion: ">=1.24.0-0"
+home: https://github.com/wssaidong/nacos-kong-sync
+sources:
+  - https://github.com/wssaidong/nacos-kong-sync
+keywords:
+  - kong
+  - kong-gateway
+  - nacos
+  - service-discovery
+  - targets
+  - upstream
+  - api-gateway
+maintainers:
+  - name: wssaidong
+    url: https://github.com/wssaidong
