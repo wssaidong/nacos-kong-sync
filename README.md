@@ -2,7 +2,7 @@
 
 # nacos-kong-sync
 
-[![Docker Pulls](https://img.shields.io/badge/Docker_Pulls-ghcr.io-blue)](https://ghcr.io/wssaidong/nacos-kong-sync)
+[![GHCR](https://img.shields.io/badge/GHCR-wssaidong%2Fnacos--kong--sync-blue)](https://github.com/wssaidong/nacos-kong-sync/pkgs/container/nacos-kong-sync)
 
 Syncs Nacos service instances into Kong Upstreams and Targets. Runs standalone with a built-in admin API and SQLite storage; a single deployment centrally manages multiple Kong clusters.
 
