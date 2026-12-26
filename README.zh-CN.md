@@ -2,6 +2,8 @@
 
 # nacos-kong-sync
 
+[![Docker Pulls](https://img.shields.io/badge/Docker_Pulls-ghcr.io-blue)](https://ghcr.io/wssaidong/nacos-kong-sync)
+
 把 Nacos 上的服务实例同步成 Kong 的 Upstream 和 Targets。独立运行、自带管理 API 与 SQLite 存储，一个实例集中管理多个 Kong 集群。
 
 ## 功能
