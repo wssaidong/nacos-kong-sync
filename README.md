@@ -2,6 +2,8 @@
 
 # nacos-kong-sync
 
+[![Docker Pulls](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fghcr-badge.elias.eu.org%2Fapi%2Fwssaidong%2Fnacos-kong-sync&query=downloadCount&label=Docker%20Pulls) ![Release Version](https://img.shields.io/github/v/release/wssaidong/nacos-kong-sync)](https://ghcr.io/wssaidong/nacos-kong-sync)
+
 Syncs Nacos service instances into Kong Upstreams and Targets. Runs standalone with a built-in admin API and SQLite storage; a single deployment centrally manages multiple Kong clusters.
 
 Nacos is a service registry and Kong is an API gateway. As instances scale up and down in Nacos, Kong's load-balancing state does not follow on its own — without a tool like this, someone would have to maintain Kong targets by hand. nacos-kong-sync closes that gap: it watches the instances registered in Nacos and applies them to Kong as Upstream/Target entries, so traffic through Kong always lands on instances that are currently registered. Only Upstreams and Targets are written — Services and Routes remain managed by your existing workflow.
