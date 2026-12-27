@@ -268,15 +268,30 @@ paths:
         '409':
           $ref: '#/components/responses/Error'
     delete:
-      summary: 删除订阅
+      summary: 删除订阅；?cleanup=true 额外清理 Kong 上已同步的 Upstream/Targets（issue 22）
+      parameters:
+        - name: cleanup
+          in: query
+          required: false
+          schema: {type: boolean, default: false}
+          description: 为 true 时清理该订阅创建的全部 Upstream 及其 Targets（先 Targets 后 Upstream）；仅删除符合 nacos.* 命名规范的，被 Kong Service 引用的跳过
+        - name: dryRun
+          in: query
+          required: false
+          schema: {type: boolean, default: false}
+          description: 为 true 且 cleanup=true 时只返回将删除清单，不执行
       responses:
         '200':
-          description: 成功
+          description: 成功；cleanup=true 时 data 为清理报告（deleted/skipped/warnings），否则 data 为 null
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Envelope'
+                oneOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - $ref: '#/components/schemas/SubscriptionCleanupEnvelope'
         '404':
+          $ref: '#/components/responses/Error'
+        '422':
           $ref: '#/components/responses/Error'
   /api/v1/subscriptions/{name}/sync:
     parameters:
@@ -576,6 +591,47 @@ components:
           properties:
             data:
               $ref: '#/components/schemas/Subscription'
+    SubscriptionCleanupEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/SubscriptionCleanupReport'
+    SubscriptionCleanupReport:
+      type: object
+      properties:
+        subscription: {type: string}
+        dry_run: {type: boolean}
+        deleted:
+          type: array
+          description: 已删除（或 dry-run 时将删除）的 Upstream 及其 Targets
+          items:
+            type: object
+            properties:
+              upstream: {type: string}
+              targets:
+                type: array
+                items: {type: string}
+        skipped:
+          type: array
+          description: 被 Kong Service 引用（service.host = upstream 名）而跳过的 Upstream
+          items:
+            type: object
+            properties:
+              upstream: {type: string}
+              reason: {type: string}
+              referenced_by:
+                type: array
+                items: {type: string}
+        warnings:
+          type: array
+          description: 不符合本工具命名规范（nacos.*）而跳过的 Upstream
+          items:
+            type: object
+            properties:
+              upstream: {type: string}
+              reason: {type: string}
     SubscriptionList:
       allOf:
         - $ref: '#/components/schemas/Envelope'
