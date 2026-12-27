@@ -22,6 +22,26 @@ Nacos is a service registry and Kong is an API gateway. As instances scale up an
 - Observability: unified status endpoint + `/actuator/health` + `/actuator/prometheus` metrics; structured JSON logs (ECS by default, switchable).
 - Fail-safe: if this component goes down, traffic is unaffected — Kong keeps the targets from the last successful sync.
 
+## Screenshots
+
+The screenshots below come from a real running demo environment (compose with Nacos 2.5.5 + Kong 3.9.2, two subscriptions, multi-instance multi-weight targets, and one drain record); see the PR description and [compose/README.md](compose/README.md) for setup steps.
+
+**Web console** (`http://<host>:8080/`) — subscriptions with live sync status:
+
+[![Subscriptions list](docs/images/console-subscriptions.png)](docs/images/console-subscriptions.png)
+
+Subscription detail drawer: expected/actual target details (Kong target id and weight included):
+
+[![Subscription detail](docs/images/console-subscription-detail.png)](docs/images/console-subscription-detail.png)
+
+Drain in progress: all `analytics-api` instances were deregistered from Nacos, targets are zero-weighted while in-flight requests drain (`drain_sec` timer, removed when it elapses):
+
+[![Drain state](docs/images/console-subscription-drain.png)](docs/images/console-subscription-drain.png)
+
+**CLI (`bin/nks`)** — semantics identical to the REST API:
+
+[![CLI output](docs/images/cli-terminal.png)](docs/images/cli-terminal.png)
+
 ## Architecture
 
 ```mermaid

@@ -20,6 +20,26 @@
 - 可观测性：统一状态接口 + `/actuator/health` + `/actuator/prometheus` 指标；结构化 JSON 日志（默认 ECS，可切换）。
 - 组件挂了不影响流量：Kong 保留最后一刻的 targets。
 
+## 界面预览
+
+以下截图来自真实运行的 demo 环境（compose 起 Nacos 2.5.5 + Kong 3.9.2，两个订阅、多实例多权重、一条摘流记录），搭建步骤见 PR 说明与 [compose/README.md](compose/README.md)。
+
+**Web 控制台**（`http://<host>:8080/`）——订阅与实时同步状态：
+
+[![订阅列表](docs/images/console-subscriptions.png)](docs/images/console-subscriptions.png)
+
+订阅详情抽屉：期望/实际 Targets 明细（含 Kong target id 与权重）：
+
+[![订阅详情](docs/images/console-subscription-detail.png)](docs/images/console-subscription-detail.png)
+
+摘流进行中：`analytics-api` 实例全部从 Nacos 注销，targets 已置零权重等待在途请求排空（`drain_sec` 计时结束后删除）：
+
+[![摘流状态](docs/images/console-subscription-drain.png)](docs/images/console-subscription-drain.png)
+
+**CLI（`bin/nks`）**——与 REST 语义完全一致：
+
+[![CLI 输出](docs/images/cli-terminal.png)](docs/images/cli-terminal.png)
+
 ## 架构
 
 ```mermaid
