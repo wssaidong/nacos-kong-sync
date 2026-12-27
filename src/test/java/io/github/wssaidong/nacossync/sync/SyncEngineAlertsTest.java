@@ -259,4 +259,58 @@ class SyncEngineAlertsTest {
         assertThat(alerts.of(AlertEventType.DRIFT_UNRECONCILED)).hasSize(1);
         engine.close();
     }
+
+    @Test
+    void engineStoppedFiresWhenEngineThreadDiesUncaught() throws Exception {
+        FakeSource source = new FakeSource();
+        source.instances = List.of(new Instance("10.0.0.1", 8001, 1.0, true, true));
+        source.fatalFailure = new AssertionError("kong exploded");
+        FakeGateway gateway = new FakeGateway();
+        RecordingAlerts alerts = new RecordingAlerts();
+        SyncEngine engine = engine(
+                subscription(300),
+                registry(RegistryTransport.POLL),
+                kongCluster(false),
+                source,
+                gateway,
+                new AtomicLong(1000),
+                alerts);
+
+        engine.start(0);
+        for (int i = 0; i < 100 && alerts.of(AlertEventType.ENGINE_STOPPED).isEmpty(); i++) {
+            Thread.sleep(100);
+        }
+        assertThat(alerts.of(AlertEventType.ENGINE_STOPPED)).hasSize(1);
+        AlertEvent stopped = alerts.of(AlertEventType.ENGINE_STOPPED).get(0);
+        assertThat(stopped.subscription()).isEqualTo("sub-a");
+        assertThat(stopped.cluster()).isEqualTo("kong-a");
+        assertThat(stopped.service()).isNull();
+        assertThat(stopped.severity()).isEqualTo("critical");
+        assertThat(stopped.data()).containsEntry("reason", "uncaught_exception");
+        assertThat(stopped.data().get("error").toString()).contains("kong exploded");
+        engine.close();
+        assertThat(alerts.of(AlertEventType.ENGINE_STOPPED)).hasSize(1);
+    }
+
+    @Test
+    void normalCloseDoesNotFireEngineStopped() {
+        FakeSource source = new FakeSource();
+        source.instances = List.of(new Instance("10.0.0.1", 8001, 1.0, true, true));
+        FakeGateway gateway = new FakeGateway();
+        RecordingAlerts alerts = new RecordingAlerts();
+        SyncEngine engine = engine(
+                subscription(300),
+                registry(RegistryTransport.POLL),
+                kongCluster(false),
+                source,
+                gateway,
+                new AtomicLong(1000),
+                alerts);
+
+        engine.reconcileNow("demo-svc");
+        assertThat(engine.status().services().get(0).state()).isEqualTo("synced");
+        engine.start(0);
+        engine.close();
+        assertThat(alerts.of(AlertEventType.ENGINE_STOPPED)).isEmpty();
+    }
 }

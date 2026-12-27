@@ -96,15 +96,15 @@ final class EngineAlerts {
                 Map.of("upstream", upstream, "rounds", rounds)));
     }
 
-    /** 引擎停机(issue 29):由管理器在非用户操作的关闭路径调用(进程退出)。 */
-    void engineStopped() {
+    /** 引擎停机(issue 29):引擎线程未捕获异常死亡时由守卫触发,正常关闭不触发。 */
+    void engineStopped(Throwable error) {
         notifier.notify(new AlertEvent(
                 AlertEventType.ENGINE_STOPPED,
                 subscription,
                 cluster,
                 null,
-                "进程关闭,订阅 [%s] 在 Kong 集群 [%s] 的同步引擎已停机".formatted(subscription, cluster),
+                "订阅 [%s] 在 Kong 集群 [%s] 的同步引擎因未捕获异常停机: %s".formatted(subscription, cluster, error),
                 Instant.now(),
-                Map.of("reason", "process_shutdown")));
+                Map.of("reason", "uncaught_exception", "error", String.valueOf(error))));
     }
 }

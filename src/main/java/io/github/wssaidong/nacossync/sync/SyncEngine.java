@@ -54,6 +54,7 @@ public class SyncEngine implements AutoCloseable {
     private final SyncMetrics metrics;
     private final LongSupplier nanoClock;
     private final EngineAlerts alerts;
+    private final EngineGuard guard;
     private final ScheduledExecutorService scheduler;
     private final ExecutorService workers;
     private final Map<String, ServiceRuntime> runtimes = new ConcurrentHashMap<>();
@@ -83,8 +84,9 @@ public class SyncEngine implements AutoCloseable {
         this.metrics = metrics;
         this.nanoClock = nanoClock;
         this.alerts = new EngineAlerts(notifier, subscription, cluster);
+        this.guard = new EngineGuard(this.alerts);
         this.scheduler = Executors.newSingleThreadScheduledExecutor(
-                runnable -> daemonThread(runnable, "nks-sched-" + subscription.name()));
+                runnable -> guard.daemonThread(runnable, "nks-sched-" + subscription.name()));
         this.workers = Executors.newVirtualThreadPerTaskExecutor();
         for (String service : upstreams.keySet()) {
             runtimes.put(service, new ServiceRuntime(service, upstreams.get(service)));
@@ -105,32 +107,40 @@ public class SyncEngine implements AutoCloseable {
         }
         if ("poll".equals(registry.effectiveTransport())) {
             long periodMs = Math.max(1, registry.pollIntervalSec()) * 1000L;
-            scheduler.scheduleAtFixedRate(() -> triggerAll(0), periodMs, periodMs, TimeUnit.MILLISECONDS);
+            scheduler.scheduleAtFixedRate(guard.wrap(() -> triggerAll(0)), periodMs, periodMs, TimeUnit.MILLISECONDS);
         } else {
             for (String service : runtimes.keySet()) {
                 source.watch(service, changed -> trigger(changed, DEBOUNCE_MS));
             }
             scheduler.scheduleAtFixedRate(
-                    () -> triggerAll(DEBOUNCE_MS), PERIODIC_RECONCILE_MS, PERIODIC_RECONCILE_MS, TimeUnit.MILLISECONDS);
+                    guard.wrap(() -> triggerAll(DEBOUNCE_MS)),
+                    PERIODIC_RECONCILE_MS,
+                    PERIODIC_RECONCILE_MS,
+                    TimeUnit.MILLISECONDS);
         }
     }
 
     private void startDiscovery(long initialDelayMs) {
         long periodMs = Math.max(1, registry.pollIntervalSec()) * 1000L;
-        scheduler.schedule(this::discoverServicesSafely, Math.max(0, initialDelayMs), TimeUnit.MILLISECONDS);
+        scheduler.schedule(
+                guard.wrap(this::discoverServicesSafely), Math.max(0, initialDelayMs), TimeUnit.MILLISECONDS);
         if ("poll".equals(registry.effectiveTransport())) {
             scheduler.scheduleAtFixedRate(
-                    () -> {
+                    guard.wrap(() -> {
                         discoverServicesSafely();
                         triggerAll(0);
-                    },
+                    }),
                     periodMs,
                     periodMs,
                     TimeUnit.MILLISECONDS);
         } else {
-            scheduler.scheduleAtFixedRate(this::discoverServicesSafely, periodMs, periodMs, TimeUnit.MILLISECONDS);
             scheduler.scheduleAtFixedRate(
-                    () -> triggerAll(DEBOUNCE_MS), PERIODIC_RECONCILE_MS, PERIODIC_RECONCILE_MS, TimeUnit.MILLISECONDS);
+                    guard.wrap(this::discoverServicesSafely), periodMs, periodMs, TimeUnit.MILLISECONDS);
+            scheduler.scheduleAtFixedRate(
+                    guard.wrap(() -> triggerAll(DEBOUNCE_MS)),
+                    PERIODIC_RECONCILE_MS,
+                    PERIODIC_RECONCILE_MS,
+                    TimeUnit.MILLISECONDS);
         }
     }
 
@@ -288,13 +298,9 @@ public class SyncEngine implements AutoCloseable {
         return names;
     }
 
-    /** 非用户操作停机(issue 29):进程退出时由管理器在 close 之前调用,发完再关。 */
-    public void alertEngineStopped() {
-        alerts.engineStopped();
-    }
-
     private ScheduledFuture<?> scheduleReconcile(String service, long delayMs) {
-        return scheduler.schedule(() -> submitReconcile(service), Math.max(0, delayMs), TimeUnit.MILLISECONDS);
+        return scheduler.schedule(
+                guard.wrap(() -> submitReconcile(service)), Math.max(0, delayMs), TimeUnit.MILLISECONDS);
     }
 
     private void submitReconcile(String service) {
@@ -302,7 +308,7 @@ public class SyncEngine implements AutoCloseable {
             return;
         }
         try {
-            workers.submit(() -> reconcileOnce(service));
+            workers.execute(guard.wrap(() -> reconcileOnce(service)));
         } catch (RejectedExecutionException e) {
             LOGGER.debug("engine [{}] is closing, dropping reconcile of [{}]", subscription.name(), service);
         }
@@ -763,12 +769,6 @@ public class SyncEngine implements AutoCloseable {
             return error.getClass().getSimpleName();
         }
         return message;
-    }
-
-    private static Thread daemonThread(Runnable runnable, String name) {
-        Thread thread = new Thread(runnable, name);
-        thread.setDaemon(true);
-        return thread;
     }
 
     @Override

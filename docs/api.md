@@ -162,7 +162,7 @@ Kong 集群状态示例：
 
 - webhook 条目 = `{url, format, events?}`；`format` 取 `dingtalk|wecom|feishu|generic`（缺省 `generic`）；`events` 缺省订阅全部触发器，指定时只发所列事件。
 - 未配置订阅级 `notifications` 时回落全局默认 `nks.notifications.webhooks`（见环境变量表）；配置了即完全以订阅级为准（订阅级优先）。
-- 触发器六类：`sync_failed`（连续失败 ≥3 次，恢复发 `sync_recovered`）、`all_instances_cleared`、`drain_timeout`、`drift_unreconciled`、`engine_stopped`（非用户操作停机）、`kong_unreachable`。
+- 触发器六类：`sync_failed`（连续失败 ≥3 次，恢复发 `sync_recovered`）、`all_instances_cleared`、`drain_timeout`、`drift_unreconciled`、`engine_stopped`（引擎线程未捕获异常死亡，正常关闭不触发）、`kong_unreachable`。
 - 投递尽力而为、绝不反压同步：内存有界队列（默认 1024，满则丢最旧并计数），单线程消费，失败按 1s/5s/25s 退避重试 3 次，仍失败记日志与计数。
 - 节流：事件按 `(event, subscription[, service])` 在静默窗口内去重（默认 300s，可配），窗口内风暴只发首条。
 - CLI/MCP：`nks subscription create/update --notifications '<JSON>'`、MCP `subscription_create/update` 的 `notifications` 参数，与 REST 语义一致。

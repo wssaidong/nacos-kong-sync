@@ -178,11 +178,6 @@ public class SubscriptionManager {
     @PreDestroy
     public synchronized void closeAll() {
         for (EngineKey key : new ArrayList<>(engines.keySet())) {
-            SyncEngine engine = engines.get(key);
-            // 非用户操作停机(issue 29):进程退出先发 engine_stopped 再关引擎,投递尽力而为
-            if (engine != null) {
-                engine.alertEngineStopped();
-            }
             stopOne(key);
         }
     }

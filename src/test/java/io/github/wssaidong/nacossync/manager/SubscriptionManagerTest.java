@@ -20,8 +20,6 @@ import io.github.wssaidong.nacossync.domain.TargetOverride;
 import io.github.wssaidong.nacossync.domain.UpstreamConfig;
 import io.github.wssaidong.nacossync.domain.UpstreamInfo;
 import io.github.wssaidong.nacossync.metrics.SyncMetrics;
-import io.github.wssaidong.nacossync.notify.AlertEvent;
-import io.github.wssaidong.nacossync.notify.AlertEventType;
 import io.github.wssaidong.nacossync.store.KongClusterRepository;
 import io.github.wssaidong.nacossync.store.RegistryRepository;
 import io.github.wssaidong.nacossync.store.ReplicationRuleRepository;
@@ -263,31 +261,6 @@ class SubscriptionManagerTest {
         assertThat(status.targets()).hasSize(1);
         assertThat(status.targets().get(0).cluster()).isEqualTo("kong-c");
         assertThat(status.targets().get(0).state()).isEqualTo("pending");
-    }
-
-    @Test
-    void engineStoppedFiresOnlyForNonUserShutdown() {
-        stubHappyStack(subscription("kong-a"));
-        registerInstances("kong-a", "10.0.0.1:8001", 1.0);
-
-        manager.startAll();
-        manager.reload("sub-a");
-        manager.remove("sub-a");
-        assertThat(alerts.of(AlertEventType.ENGINE_STOPPED)).isEmpty();
-
-        manager.startAll();
-        await().atMost(Duration.ofSeconds(10))
-                .untilAsserted(
-                        () -> assertThat(manager.status("sub-a").orElseThrow().state())
-                                .isEqualTo("synced"));
-        manager.closeAll();
-        assertThat(alerts.of(AlertEventType.ENGINE_STOPPED)).hasSize(1);
-        AlertEvent stopped = alerts.of(AlertEventType.ENGINE_STOPPED).get(0);
-        assertThat(stopped.subscription()).isEqualTo("sub-a");
-        assertThat(stopped.cluster()).isEqualTo("kong-a");
-        assertThat(stopped.service()).isNull();
-        assertThat(stopped.severity()).isEqualTo("critical");
-        assertThat(stopped.data()).containsEntry("reason", "process_shutdown");
     }
 
     static final class TestSource implements InstanceSource {
