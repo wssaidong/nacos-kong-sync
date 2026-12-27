@@ -390,8 +390,7 @@ class KongAdminClientTest {
         assertThat(client().listUpstreamsByTag("nacos-sync:none")).isEmpty();
 
         server.enqueue(new MockResponse().setResponseCode(500));
-        assertThatThrownBy(() -> client().listUpstreamsByTag("bad"))
-                .isInstanceOf(KongRequestException.class);
+        assertThatThrownBy(() -> client().listUpstreamsByTag("bad")).isInstanceOf(KongRequestException.class);
     }
 
     @Test

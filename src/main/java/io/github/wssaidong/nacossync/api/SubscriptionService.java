@@ -173,8 +173,7 @@ public class SubscriptionService {
         for (UpstreamInfo candidate : candidates) {
             String upstream = candidate.name();
             if (!UpstreamNaming.isToolOwned(upstream)) {
-                warnings.add(new CleanupWarningView(
-                        upstream, "not managed by nacos-sync naming convention (nacos.*)"));
+                warnings.add(new CleanupWarningView(upstream, "not managed by nacos-sync naming convention (nacos.*)"));
                 continue;
             }
             List<String> referencedBy = services.stream()
@@ -206,9 +205,8 @@ public class SubscriptionService {
             try {
                 client.removeTarget(upstream, target.id());
             } catch (KongException e) {
-                throw ApiException.unprocessable(
-                        "cannot delete target [" + target.target() + "] of upstream [" + upstream + "]: "
-                                + e.getMessage());
+                throw ApiException.unprocessable("cannot delete target [" + target.target() + "] of upstream ["
+                        + upstream + "]: " + e.getMessage());
             }
         }
         try {

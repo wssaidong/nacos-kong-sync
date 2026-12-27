@@ -49,7 +49,8 @@ public final class UpstreamNaming {
         return name.split("\\.").length >= 4;
     }
 
-    public static void validateExplicit(String name) {        if (name == null || name.isEmpty()) {
+    public static void validateExplicit(String name) {
+        if (name == null || name.isEmpty()) {
             throw new NameValidationException("upstream name must not be empty");
         }
         if (!name.matches("[A-Za-z0-9._-]+")) {

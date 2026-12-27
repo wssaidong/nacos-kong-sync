@@ -280,7 +280,9 @@ public class KongAdminClient implements KongGateway {
             for (JsonNode node : root.path("data")) {
                 String name = textOrNull(node, "name");
                 result.add(new KongServiceInfo(
-                        node.path("id").asText(""), name == null ? "" : name, node.path("host").asText("")));
+                        node.path("id").asText(""),
+                        name == null ? "" : name,
+                        node.path("host").asText("")));
             }
             path = nextListPath(root, firstPath);
         }
