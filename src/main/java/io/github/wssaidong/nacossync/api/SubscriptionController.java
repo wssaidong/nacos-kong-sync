@@ -1,8 +1,11 @@
 package io.github.wssaidong.nacossync.api;
 
+import io.github.wssaidong.nacossync.api.ApiModels.ReplicationTargetRequest;
+import io.github.wssaidong.nacossync.api.ApiModels.ReplicationTargetView;
 import io.github.wssaidong.nacossync.api.ApiModels.SubscriptionRequest;
 import io.github.wssaidong.nacossync.api.ApiModels.SubscriptionView;
 import io.github.wssaidong.nacossync.api.ApiModels.SyncRequest;
+import io.github.wssaidong.nacossync.api.ApiModels.TargetEventView;
 import io.github.wssaidong.nacossync.api.ApiModels.TriggeredView;
 import io.github.wssaidong.nacossync.sync.SubscriptionStatus;
 import org.springframework.http.ResponseEntity;
@@ -17,7 +20,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 订阅管理接口(设计第 7 节)。
+ * 订阅管理接口(设计第 7 节);targets 子资源为复制规则(issue 27)。
  */
 @RestController
 @RequestMapping("/api/v1/subscriptions")
@@ -76,10 +79,35 @@ public class SubscriptionController {
     }
 
     @GetMapping("/{name}/events")
-    public ResponseEntity<ApiResponse<ApiResponses.ListData<ApiModels.TargetEventView>>> events(
+    public ResponseEntity<ApiResponse<ApiResponses.ListData<TargetEventView>>> events(
             @PathVariable String name,
             @RequestParam(value = "service", required = false) String serviceFilter,
+            @RequestParam(value = "cluster", required = false) String clusterFilter,
             @RequestParam(value = "limit", required = false) Integer limit) {
-        return ApiResponses.list(service.events(name, serviceFilter, limit));
+        return ApiResponses.list(service.events(name, serviceFilter, clusterFilter, limit));
+    }
+
+    @GetMapping("/{name}/targets")
+    public ResponseEntity<ApiResponse<ApiResponses.ListData<ReplicationTargetView>>> listTargets(
+            @PathVariable String name) {
+        return ApiResponses.list(service.listTargets(name));
+    }
+
+    @PostMapping("/{name}/targets")
+    public ResponseEntity<ApiResponse<ReplicationTargetView>> addTarget(
+            @PathVariable String name, @RequestBody ReplicationTargetRequest request) {
+        return ApiResponses.created(service.addTarget(name, request));
+    }
+
+    @PutMapping("/{name}/targets/{cluster}")
+    public ResponseEntity<ApiResponse<ReplicationTargetView>> updateTarget(
+            @PathVariable String name, @PathVariable String cluster, @RequestBody ReplicationTargetRequest request) {
+        return ApiResponses.ok(service.updateTarget(name, cluster, request));
+    }
+
+    @DeleteMapping("/{name}/targets/{cluster}")
+    public ResponseEntity<ApiResponse<ReplicationTargetView>> removeTarget(
+            @PathVariable String name, @PathVariable String cluster) {
+        return ApiResponses.ok(service.removeTarget(name, cluster));
     }
 }

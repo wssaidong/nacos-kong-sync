@@ -135,9 +135,40 @@ class NksApiClientTest {
         RecordedRequest statusRequest = server.takeRequest();
         assertThat(statusRequest.getPath()).isEqualTo("/api/v1/subscriptions/demo/status");
 
-        client.subscriptionEvents("demo", "svc-a", 5);
+        client.subscriptionEvents("demo", "svc-a", "kong-b", 5);
         RecordedRequest eventsRequest = server.takeRequest();
-        assertThat(eventsRequest.getPath()).isEqualTo("/api/v1/subscriptions/demo/events?service=svc-a&limit=5");
+        assertThat(eventsRequest.getPath())
+                .isEqualTo("/api/v1/subscriptions/demo/events?service=svc-a&cluster=kong-b&limit=5");
+    }
+
+    @Test
+    void replicationTargetPathsAndBodies() throws Exception {
+        enqueue("{\"success\":true,\"code\":0,\"data\":{\"items\":[],\"total\":0}}");
+        client.listReplicationTargets("sub-a");
+        assertThat(server.takeRequest().getPath()).isEqualTo("/api/v1/subscriptions/sub-a/targets");
+
+        enqueue("{\"success\":true,\"code\":0,\"data\":{}}");
+        client.addReplicationTarget(
+                "sub-a", RequestBodies.replicationTargetBody("kong-b", "{\"drain_sec\":30}", Boolean.TRUE));
+        RecordedRequest add = server.takeRequest();
+        assertThat(add.getMethod()).isEqualTo("POST");
+        assertThat(add.getPath()).isEqualTo("/api/v1/subscriptions/sub-a/targets");
+        assertThat(add.getBody().readUtf8())
+                .isEqualTo(
+                        "{\"kong_cluster\":\"kong-b\",\"config_override\":{\"sync_policy\":{\"drain_sec\":30}},\"enabled\":true}");
+
+        enqueue("{\"success\":true,\"code\":0,\"data\":{}}");
+        client.updateReplicationTarget("sub-a", "kong-b", RequestBodies.replicationTargetBody(null, null, false));
+        RecordedRequest update = server.takeRequest();
+        assertThat(update.getMethod()).isEqualTo("PUT");
+        assertThat(update.getPath()).isEqualTo("/api/v1/subscriptions/sub-a/targets/kong-b");
+        assertThat(update.getBody().readUtf8()).isEqualTo("{\"enabled\":false}");
+
+        enqueue("{\"success\":true,\"code\":0,\"data\":{}}");
+        client.deleteReplicationTarget("sub-a", "kong-b");
+        RecordedRequest delete = server.takeRequest();
+        assertThat(delete.getMethod()).isEqualTo("DELETE");
+        assertThat(delete.getPath()).isEqualTo("/api/v1/subscriptions/sub-a/targets/kong-b");
     }
 
     @Test

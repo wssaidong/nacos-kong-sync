@@ -25,7 +25,8 @@ import tools.jackson.databind.JsonNode;
             SubscriptionCli.DeleteCmd.class,
             SubscriptionCli.StatusCmd.class,
             SubscriptionCli.EventsCmd.class,
-            SubscriptionCli.SyncCmd.class
+            SubscriptionCli.SyncCmd.class,
+            SubscriptionCli.TargetsCli.class
         })
 public class SubscriptionCli {
 
@@ -252,12 +253,15 @@ public class SubscriptionCli {
         @Option(names = "--service", description = "按服务名过滤。")
         String service;
 
+        @Option(names = "--cluster", description = "按目标 Kong 集群名过滤。")
+        String cluster;
+
         @Option(names = "--limit", description = "最多返回条数。")
         Integer limit;
 
         @Override
         public void run() {
-            NksCli.printJson(spec, root().client().subscriptionEvents(name, service, limit));
+            NksCli.printJson(spec, root().client().subscriptionEvents(name, service, cluster, limit));
         }
 
         private NksCli root() {
@@ -288,6 +292,136 @@ public class SubscriptionCli {
 
         private NksCli root() {
             return (NksCli) spec.root().userObject();
+        }
+    }
+
+    /** 复制目标管理(issue 27):list/add/update/remove,作用于单个订阅。 */
+    @Command(
+            name = "targets",
+            description = "订阅复制目标(多集群容灾复制规则)管理。",
+            subcommands = {
+                SubscriptionCli.TargetsCli.ListCmd.class,
+                SubscriptionCli.TargetsCli.AddCmd.class,
+                SubscriptionCli.TargetsCli.UpdateCmd.class,
+                SubscriptionCli.TargetsCli.RemoveCmd.class
+            })
+    static class TargetsCli {
+
+        @Command(name = "list", description = "列出订阅的复制目标。")
+        static final class ListCmd implements Runnable {
+
+            @Spec
+            CommandSpec spec;
+
+            @Mixin
+            CliHelp help = new CliHelp();
+
+            @Parameters(paramLabel = "NAME", description = "订阅名。")
+            String name;
+
+            @Override
+            public void run() {
+                NksCli.printJson(spec, root().client().listReplicationTargets(name));
+            }
+
+            private NksCli root() {
+                return (NksCli) spec.root().userObject();
+            }
+        }
+
+        @Command(name = "add", description = "为订阅增加一个复制目标 Kong 集群。")
+        static final class AddCmd implements Runnable {
+
+            @Spec
+            CommandSpec spec;
+
+            @Mixin
+            CliHelp help = new CliHelp();
+
+            @Parameters(paramLabel = "NAME", description = "订阅名。")
+            String name;
+
+            @Option(names = "--kong-cluster", required = true, description = "目标 Kong 集群名。")
+            String kongCluster;
+
+            @Option(names = "--sync-policy", description = "该目标的 sync_policy JSON 字符串(覆盖订阅策略)。")
+            String syncPolicy;
+
+            @Option(names = "--enabled", arity = "0..1", fallbackValue = "true", description = "是否启用(默认 true)。")
+            Boolean enabled;
+
+            @Override
+            public void run() {
+                NksCli.printJson(
+                        spec,
+                        root().client()
+                                .addReplicationTarget(
+                                        name, RequestBodies.replicationTargetBody(kongCluster, syncPolicy, enabled)));
+            }
+
+            private NksCli root() {
+                return (NksCli) spec.root().userObject();
+            }
+        }
+
+        @Command(name = "update", description = "更新订阅的复制目标(仅提交指定字段)。")
+        static final class UpdateCmd implements Runnable {
+
+            @Spec
+            CommandSpec spec;
+
+            @Mixin
+            CliHelp help = new CliHelp();
+
+            @Parameters(paramLabel = "NAME", description = "订阅名。")
+            String name;
+
+            @Parameters(paramLabel = "CLUSTER", index = "1", description = "目标 Kong 集群名。")
+            String cluster;
+
+            @Option(names = "--sync-policy", description = "该目标的 sync_policy JSON 字符串。")
+            String syncPolicy;
+
+            @Option(names = "--enabled", arity = "0..1", fallbackValue = "true", description = "是否启用。")
+            Boolean enabled;
+
+            @Override
+            public void run() {
+                NksCli.printJson(
+                        spec,
+                        root().client()
+                                .updateReplicationTarget(
+                                        name, cluster, RequestBodies.replicationTargetBody(null, syncPolicy, enabled)));
+            }
+
+            private NksCli root() {
+                return (NksCli) spec.root().userObject();
+            }
+        }
+
+        @Command(name = "remove", description = "移除订阅的复制目标。")
+        static final class RemoveCmd implements Runnable {
+
+            @Spec
+            CommandSpec spec;
+
+            @Mixin
+            CliHelp help = new CliHelp();
+
+            @Parameters(paramLabel = "NAME", description = "订阅名。")
+            String name;
+
+            @Parameters(paramLabel = "CLUSTER", index = "1", description = "目标 Kong 集群名。")
+            String cluster;
+
+            @Override
+            public void run() {
+                NksCli.printJson(spec, root().client().deleteReplicationTarget(name, cluster));
+            }
+
+            private NksCli root() {
+                return (NksCli) spec.root().userObject();
+            }
         }
     }
 }

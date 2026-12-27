@@ -110,6 +110,28 @@ final class NacosE2EClient {
         assertOk("deregister " + service, response);
     }
 
+    /** 查询指定实例是否仍注册在服务上(仅 v1;用于注册前幂等等待)。 */
+    boolean hasInstance(String service, String group, String namespace, String ip, int port) throws Exception {
+        if (v3) {
+            throw new UnsupportedOperationException("instance list is only used against Nacos 2.x in tests");
+        }
+        Map<String, String> query = new LinkedHashMap<>();
+        query.put("serviceName", service);
+        query.put("groupName", group);
+        query.put("namespaceId", namespace);
+        query.put("healthyOnly", "false");
+        HttpResponse<String> response =
+                E2EHttp.get(baseUrl + "/nacos/v1/ns/instance/list?" + E2EHttp.encodeForm(query), Map.of());
+        assertOk("list instances of " + service, response);
+        JsonNode hosts = E2EHttp.json(response.body()).path("hosts");
+        for (JsonNode host : hosts) {
+            if (ip.equals(host.path("ip").asText()) && host.path("port").asInt() == port) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     void createService(String service, String group, String namespace, double protectThreshold) throws Exception {
         if (v3) {
             throw new UnsupportedOperationException("v3 service creation is not used in this test");

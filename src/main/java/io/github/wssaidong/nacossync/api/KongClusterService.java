@@ -9,6 +9,7 @@ import io.github.wssaidong.nacossync.kong.KongException;
 import io.github.wssaidong.nacossync.manager.SubscriptionManager;
 import io.github.wssaidong.nacossync.secrets.SecretLookup;
 import io.github.wssaidong.nacossync.store.KongClusterRepository;
+import io.github.wssaidong.nacossync.store.ReplicationRuleRepository;
 import io.github.wssaidong.nacossync.store.SubscriptionRepository;
 import java.util.List;
 import org.springframework.stereotype.Service;
@@ -21,6 +22,7 @@ public class KongClusterService {
 
     private final KongClusterRepository repository;
     private final SubscriptionRepository subscriptions;
+    private final ReplicationRuleRepository replicationRules;
     private final SubscriptionManager manager;
     private final SecretLookup secrets;
     private final AuditLogger audit;
@@ -28,11 +30,13 @@ public class KongClusterService {
     public KongClusterService(
             KongClusterRepository repository,
             SubscriptionRepository subscriptions,
+            ReplicationRuleRepository replicationRules,
             SubscriptionManager manager,
             SecretLookup secrets,
             AuditLogger audit) {
         this.repository = repository;
         this.subscriptions = subscriptions;
+        this.replicationRules = replicationRules;
         this.manager = manager;
         this.secrets = secrets;
         this.audit = audit;
@@ -78,6 +82,9 @@ public class KongClusterService {
         find(name);
         if (subscriptions.countByKongCluster(name) > 0) {
             throw ApiException.conflict("Kong cluster [" + name + "] is still used by subscriptions");
+        }
+        if (replicationRules.countByCluster(name) > 0) {
+            throw ApiException.conflict("Kong cluster [" + name + "] is still used by replication targets");
         }
         repository.delete(name);
         manager.reloadForKongCluster(name);

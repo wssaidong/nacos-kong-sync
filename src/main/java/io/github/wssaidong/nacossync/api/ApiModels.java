@@ -3,9 +3,11 @@ package io.github.wssaidong.nacossync.api;
 import io.github.wssaidong.nacossync.domain.InstanceFilter;
 import io.github.wssaidong.nacossync.domain.KongCluster;
 import io.github.wssaidong.nacossync.domain.Registry;
+import io.github.wssaidong.nacossync.domain.ReplicationRule;
 import io.github.wssaidong.nacossync.domain.ServiceRef;
 import io.github.wssaidong.nacossync.domain.Subscription;
 import io.github.wssaidong.nacossync.domain.SyncPolicy;
+import io.github.wssaidong.nacossync.domain.TargetOverride;
 import io.github.wssaidong.nacossync.domain.TargetTagRule;
 import io.github.wssaidong.nacossync.domain.UpstreamConfig;
 import io.github.wssaidong.nacossync.domain.Vport;
@@ -229,6 +231,54 @@ public final class ApiModels {
 
     public record SyncRequest(List<String> services) {}
 
+    /** 复制规则配置覆盖(issue 27):当前仅支持 sync_policy,为空即沿用订阅自身策略。 */
+    public record RuleOverrideView(SyncPolicyView syncPolicy) {
+
+        public TargetOverride toDomain() {
+            try {
+                return new TargetOverride(syncPolicy == null ? null : syncPolicy.toDomain()).validated();
+            } catch (IllegalArgumentException e) {
+                throw ApiException.badRequest(e.getMessage());
+            }
+        }
+
+        public static RuleOverrideView from(TargetOverride override) {
+            if (override == null || override.syncPolicy() == null) {
+                return null;
+            }
+            return new RuleOverrideView(new SyncPolicyView(
+                    override.syncPolicy().weightStrategy(),
+                    override.syncPolicy().fixedWeight(),
+                    override.syncPolicy().filters() == null
+                            ? null
+                            : new InstanceFilterView(
+                                    override.syncPolicy().filters().metadataInclude(),
+                                    override.syncPolicy().filters().metadataExclude(),
+                                    override.syncPolicy().filters().clustersInclude(),
+                                    override.syncPolicy().filters().clustersExclude()),
+                    override.syncPolicy().targetTags() == null
+                            ? null
+                            : new TargetTagRuleView(
+                                    override.syncPolicy().targetTags().fromMetadata(),
+                                    override.syncPolicy().targetTags().fixed()),
+                    override.syncPolicy().drainSec(),
+                    override.syncPolicy().reconcileUpstreamConfig()));
+        }
+    }
+
+    /** 复制规则请求(issue 27):kong_cluster 为目标集群,同一订阅内唯一且不能等于主集群。 */
+    public record ReplicationTargetRequest(String kongCluster, RuleOverrideView configOverride, Boolean enabled) {}
+
+    public record ReplicationTargetView(String kongCluster, TargetOverride configOverride, boolean enabled) {
+
+        public static ReplicationTargetView from(ReplicationRule rule) {
+            return new ReplicationTargetView(
+                    rule.kongCluster(),
+                    rule.configOverride() == null ? TargetOverride.EMPTY : rule.configOverride(),
+                    rule.enabled());
+        }
+    }
+
     /** webhook 实例变更通知(issue 13):services 为空表示全部服务都对账。 */
     public record RegistryNotifyRequest(List<String> services) {}
 
@@ -304,9 +354,12 @@ public final class ApiModels {
             int emptyGraceSec,
             boolean enabled,
             boolean discoverAll,
-            SyncPolicy syncPolicy) {
+            SyncPolicy syncPolicy,
+            List<ReplicationTargetView> targets) {
 
-        public static SubscriptionView from(Subscription subscription, Map<String, String> resolved) {
+        /** targets 仅在订阅配置了复制规则时非空;无规则订阅保持既有响应结构不变(issue 27)。 */
+        public static SubscriptionView from(
+                Subscription subscription, Map<String, String> resolved, List<ReplicationTargetView> targets) {
             List<ServiceRefView> services = new java.util.ArrayList<>();
             for (ServiceRef ref : subscription.services()) {
                 services.add(new ServiceRefView(ref.service(), resolved.get(ref.service())));
@@ -323,7 +376,8 @@ public final class ApiModels {
                     subscription.emptyGraceSec(),
                     subscription.enabled(),
                     subscription.discoverAll(),
-                    subscription.syncPolicy());
+                    subscription.syncPolicy(),
+                    targets == null || targets.isEmpty() ? null : targets);
         }
     }
 
@@ -400,6 +454,7 @@ public final class ApiModels {
             String subscription,
             String service,
             String upstream,
+            String cluster,
             String action,
             String target,
             String targetId,
@@ -413,6 +468,7 @@ public final class ApiModels {
                     event.subscription(),
                     event.service(),
                     event.upstream(),
+                    event.cluster(),
                     event.action(),
                     event.target(),
                     event.targetId(),
@@ -424,10 +480,17 @@ public final class ApiModels {
 
     public record TriggeredView(List<String> triggered) {}
 
-    /** 解绑清理报告(issue 22):deleted 为已删/将删清单,skipped 为被 Kong Service 引用跳过,warnings 为非本工具命名规范。 */
+    /** 解绑清理报告(issue 22):deleted 为已删/将删清单,skipped 为被 Kong Service 引用跳过,warnings 为非本工具命名规范;targets 为按集群明细(issue 27),单目标订阅为 null 保持既有结构。 */
     public record SubscriptionCleanupView(
             String subscription,
             boolean dryRun,
+            List<CleanupUpstreamView> deleted,
+            List<CleanupSkippedView> skipped,
+            List<CleanupWarningView> warnings,
+            List<CleanupTargetView> targets) {}
+
+    public record CleanupTargetView(
+            String cluster,
             List<CleanupUpstreamView> deleted,
             List<CleanupSkippedView> skipped,
             List<CleanupWarningView> warnings) {}

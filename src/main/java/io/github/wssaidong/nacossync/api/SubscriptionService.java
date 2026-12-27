@@ -1,8 +1,11 @@
 package io.github.wssaidong.nacossync.api;
 
 import io.github.wssaidong.nacossync.api.ApiModels.CleanupSkippedView;
+import io.github.wssaidong.nacossync.api.ApiModels.CleanupTargetView;
 import io.github.wssaidong.nacossync.api.ApiModels.CleanupUpstreamView;
 import io.github.wssaidong.nacossync.api.ApiModels.CleanupWarningView;
+import io.github.wssaidong.nacossync.api.ApiModels.ReplicationTargetRequest;
+import io.github.wssaidong.nacossync.api.ApiModels.ReplicationTargetView;
 import io.github.wssaidong.nacossync.api.ApiModels.SubscriptionCleanupView;
 import io.github.wssaidong.nacossync.api.ApiModels.SubscriptionRequest;
 import io.github.wssaidong.nacossync.api.ApiModels.SubscriptionView;
@@ -12,10 +15,12 @@ import io.github.wssaidong.nacossync.api.ApiModels.TriggeredView;
 import io.github.wssaidong.nacossync.domain.KongCluster;
 import io.github.wssaidong.nacossync.domain.KongServiceInfo;
 import io.github.wssaidong.nacossync.domain.Registry;
+import io.github.wssaidong.nacossync.domain.ReplicationRule;
 import io.github.wssaidong.nacossync.domain.ServiceRef;
 import io.github.wssaidong.nacossync.domain.Subscription;
 import io.github.wssaidong.nacossync.domain.SyncPolicy;
 import io.github.wssaidong.nacossync.domain.Target;
+import io.github.wssaidong.nacossync.domain.TargetOverride;
 import io.github.wssaidong.nacossync.domain.UpstreamConfig;
 import io.github.wssaidong.nacossync.domain.UpstreamInfo;
 import io.github.wssaidong.nacossync.kong.KongAdminClient;
@@ -27,19 +32,22 @@ import io.github.wssaidong.nacossync.naming.UpstreamNaming;
 import io.github.wssaidong.nacossync.secrets.SecretLookup;
 import io.github.wssaidong.nacossync.store.KongClusterRepository;
 import io.github.wssaidong.nacossync.store.RegistryRepository;
+import io.github.wssaidong.nacossync.store.ReplicationRuleRepository;
 import io.github.wssaidong.nacossync.store.SubscriptionRepository;
 import io.github.wssaidong.nacossync.store.TargetEvent;
 import io.github.wssaidong.nacossync.store.TargetEventRepository;
 import io.github.wssaidong.nacossync.sync.SubscriptionStatus;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.springframework.stereotype.Service;
 
 /**
- * 订阅管理(设计第 7、8、10、11 节):解析 upstream 名、校验归属与冲突、读写 SQLite 并通知管理器。
+ * 订阅管理(设计第 7、8、10、11 节):解析 upstream 名、校验归属与冲突、读写 SQLite 并通知管理器;
+ * 复制规则(issue 27)在订阅之下按目标集群增删,引擎随之扇出。
  */
 @Service
 public class SubscriptionService {
@@ -50,6 +58,7 @@ public class SubscriptionService {
     private final SubscriptionRepository subscriptions;
     private final RegistryRepository registries;
     private final KongClusterRepository kongClusters;
+    private final ReplicationRuleRepository replicationRules;
     private final SubscriptionManager manager;
     private final SecretLookup secrets;
     private final AuditLogger audit;
@@ -59,6 +68,7 @@ public class SubscriptionService {
             SubscriptionRepository subscriptions,
             RegistryRepository registries,
             KongClusterRepository kongClusters,
+            ReplicationRuleRepository replicationRules,
             SubscriptionManager manager,
             SecretLookup secrets,
             AuditLogger audit,
@@ -66,6 +76,7 @@ public class SubscriptionService {
         this.subscriptions = subscriptions;
         this.registries = registries;
         this.kongClusters = kongClusters;
+        this.replicationRules = replicationRules;
         this.manager = manager;
         this.secrets = secrets;
         this.audit = audit;
@@ -75,14 +86,21 @@ public class SubscriptionService {
     public List<SubscriptionView> list(String kongCluster, String registry) {
         List<SubscriptionView> views = new ArrayList<>();
         for (Subscription subscription : subscriptions.findAll(kongCluster, registry)) {
-            views.add(SubscriptionView.from(subscription, subscriptions.findResolved(subscription.name())));
+            views.add(viewOf(subscription, subscriptions.findResolved(subscription.name())));
         }
         return views;
     }
 
     public SubscriptionView get(String name) {
         Subscription subscription = find(name);
-        return SubscriptionView.from(subscription, subscriptions.findResolved(name));
+        return viewOf(subscription, subscriptions.findResolved(name));
+    }
+
+    private SubscriptionView viewOf(Subscription subscription, Map<String, String> resolved) {
+        List<ReplicationTargetView> targets = replicationRules.findBySubscription(subscription.name()).stream()
+                .map(ReplicationTargetView::from)
+                .toList();
+        return SubscriptionView.from(subscription, resolved, targets);
     }
 
     public SubscriptionView create(SubscriptionRequest request) {
@@ -101,7 +119,7 @@ public class SubscriptionService {
         subscriptions.insert(subscription, resolved);
         manager.reload(name);
         audit.log("create_subscription", name, "ok");
-        return SubscriptionView.from(subscription, resolved);
+        return viewOf(subscription, resolved);
     }
 
     public SubscriptionView update(String name, SubscriptionRequest request) {
@@ -122,11 +140,12 @@ public class SubscriptionService {
         subscriptions.update(updated, resolved);
         manager.reload(name);
         audit.log("update_subscription", name, "ok");
-        return SubscriptionView.from(updated, resolved);
+        return viewOf(updated, resolved);
     }
 
     public void delete(String name) {
         find(name);
+        replicationRules.deleteBySubscription(name);
         subscriptions.delete(name);
         manager.remove(name);
         audit.log("delete_subscription", name, "ok");
@@ -137,6 +156,7 @@ public class SubscriptionService {
      * cleanup=true 先停同步引擎(消除清理期间 reconciler 对账重建对象的并发窗口),
      * 再走 ownership 校验 + dry-run + 引用检查三道防护清 Kong,先删 Targets 再删 Upstream;
      * dryRun=true 只返回将删清单不执行、也不停引擎;清理成功才删除本地绑定,失败可重试。
+     * 复制规则(issue 27):主集群与所有规则集群逐一遍历,任一失败即中止、整单可重试,语义与单目标一致。
      */
     public SubscriptionCleanupView deleteWithCleanup(String name, boolean cleanup, boolean dryRun) {
         if (!cleanup) {
@@ -144,23 +164,50 @@ public class SubscriptionService {
             return null;
         }
         Subscription subscription = find(name);
-        KongCluster cluster = kongClusters
-                .findByName(subscription.kongCluster())
-                .orElseThrow(
-                        () -> ApiException.notFound("Kong cluster [" + subscription.kongCluster() + "] not found"));
+        List<KongCluster> targets = cleanupTargets(subscription);
         if (!dryRun) {
             manager.remove(name);
         }
-        SubscriptionCleanupView report = cleanupUpstreams(subscription, cluster, dryRun);
+        List<CleanupTargetView> perTarget = new ArrayList<>();
+        List<CleanupUpstreamView> deleted = new ArrayList<>();
+        List<CleanupSkippedView> skipped = new ArrayList<>();
+        List<CleanupWarningView> warnings = new ArrayList<>();
+        for (KongCluster cluster : targets) {
+            CleanupTargetView report = cleanupUpstreams(subscription, cluster, dryRun);
+            perTarget.add(report);
+            deleted.addAll(report.deleted());
+            skipped.addAll(report.skipped());
+            warnings.addAll(report.warnings());
+        }
         if (!dryRun) {
+            replicationRules.deleteBySubscription(name);
             subscriptions.delete(name);
             audit.log("delete_subscription", name, "ok");
             audit.log("cleanup_upstreams", name, "ok");
         }
-        return report;
+        return new SubscriptionCleanupView(
+                subscription.name(), dryRun, deleted, skipped, warnings, targets.size() > 1 ? perTarget : null);
     }
 
-    private SubscriptionCleanupView cleanupUpstreams(Subscription subscription, KongCluster cluster, boolean dryRun) {
+    /** 主集群在前、规则集群按名排序在后;规则指向的集群记录缺失时跳过并告警。 */
+    private List<KongCluster> cleanupTargets(Subscription subscription) {
+        LinkedHashSet<String> names = new LinkedHashSet<>();
+        names.add(subscription.kongCluster());
+        for (ReplicationRule rule : replicationRules.findBySubscription(subscription.name())) {
+            names.add(rule.kongCluster());
+        }
+        List<KongCluster> clusters = new ArrayList<>();
+        for (String name : names) {
+            Optional<KongCluster> cluster = kongClusters.findByName(name);
+            if (cluster.isEmpty()) {
+                throw ApiException.notFound("Kong cluster [" + name + "] not found");
+            }
+            clusters.add(cluster.get());
+        }
+        return clusters;
+    }
+
+    private CleanupTargetView cleanupUpstreams(Subscription subscription, KongCluster cluster, boolean dryRun) {
         KongAdminClient client = new KongAdminClient(cluster, secrets);
         List<UpstreamInfo> candidates;
         List<KongServiceInfo> services;
@@ -168,7 +215,8 @@ public class SubscriptionService {
             candidates = client.listUpstreamsByTag("nacos-sync:" + subscription.name());
             services = client.listServices();
         } catch (KongException e) {
-            throw ApiException.unprocessable("cannot inspect Kong cluster for cleanup: " + e.getMessage());
+            throw ApiException.unprocessable(
+                    "cannot inspect Kong cluster [" + cluster.name() + "] for cleanup: " + e.getMessage());
         }
         List<CleanupUpstreamView> deleted = new ArrayList<>();
         List<CleanupSkippedView> skipped = new ArrayList<>();
@@ -187,13 +235,13 @@ public class SubscriptionService {
                 skipped.add(new CleanupSkippedView(upstream, "referenced by Kong service", referencedBy));
                 continue;
             }
-            List<String> targets = drainTargets(client, upstream, dryRun);
+            List<String> targets = drainTargets(client, cluster, upstream, dryRun);
             deleted.add(new CleanupUpstreamView(upstream, targets));
         }
-        return new SubscriptionCleanupView(subscription.name(), dryRun, deleted, skipped, warnings);
+        return new CleanupTargetView(cluster.name(), deleted, skipped, warnings);
     }
 
-    private List<String> drainTargets(KongAdminClient client, String upstream, boolean dryRun) {
+    private List<String> drainTargets(KongAdminClient client, KongCluster cluster, String upstream, boolean dryRun) {
         Map<String, Target> targets;
         try {
             targets = client.listTargets(upstream);
@@ -220,15 +268,79 @@ public class SubscriptionService {
         return addresses;
     }
 
+    public List<ReplicationTargetView> listTargets(String name) {
+        find(name);
+        return replicationRules.findBySubscription(name).stream()
+                .map(ReplicationTargetView::from)
+                .toList();
+    }
+
+    public ReplicationTargetView addTarget(String name, ReplicationTargetRequest request) {
+        Subscription subscription = find(name);
+        String clusterName = Validators.resourceName(request.kongCluster(), "kong_cluster");
+        if (clusterName.equals(subscription.kongCluster())) {
+            throw ApiException.conflict(
+                    "Kong cluster [" + clusterName + "] is already the subscription's primary cluster");
+        }
+        if (replicationRules.exists(name, clusterName)) {
+            throw ApiException.conflict(
+                    "replication target [" + clusterName + "] already exists for subscription [" + name + "]");
+        }
+        KongCluster cluster = findCluster(clusterName);
+        TargetOverride override = request.configOverride() == null
+                ? TargetOverride.EMPTY
+                : request.configOverride().toDomain();
+        boolean enabled = request.enabled() == null || request.enabled();
+        verifyTargetOwnership(subscription, cluster);
+        replicationRules.insert(new ReplicationRule(name, clusterName, override, enabled));
+        manager.reload(name);
+        audit.log("add_replication_target", name + "/" + clusterName, "ok");
+        return ReplicationTargetView.from(
+                replicationRules.find(name, clusterName).orElseThrow());
+    }
+
+    public ReplicationTargetView updateTarget(String name, String clusterName, ReplicationTargetRequest request) {
+        Subscription subscription = find(name);
+        String cluster = Validators.resourceName(clusterName, "kong_cluster");
+        ReplicationRule existing = replicationRules
+                .find(name, cluster)
+                .orElseThrow(() -> ApiException.notFound(
+                        "replication target [" + cluster + "] not found for subscription [" + name + "]"));
+        findCluster(cluster);
+        TargetOverride override =
+                request.configOverride() != null ? request.configOverride().toDomain() : existing.configOverride();
+        Boolean enabled = request.enabled() == null ? existing.enabled() : request.enabled();
+        if (override.syncPolicy() != null) {
+            verifyTargetOwnership(subscription, kongClusters.findByName(cluster).orElseThrow());
+        }
+        replicationRules.update(new ReplicationRule(name, cluster, override, enabled));
+        manager.reload(name);
+        audit.log("update_replication_target", name + "/" + cluster, "ok");
+        return ReplicationTargetView.from(replicationRules.find(name, cluster).orElseThrow());
+    }
+
+    public ReplicationTargetView removeTarget(String name, String clusterName) {
+        find(name);
+        String cluster = Validators.resourceName(clusterName, "kong_cluster");
+        ReplicationRule existing = replicationRules
+                .find(name, cluster)
+                .orElseThrow(() -> ApiException.notFound(
+                        "replication target [" + cluster + "] not found for subscription [" + name + "]"));
+        replicationRules.delete(name, cluster);
+        manager.reload(name);
+        audit.log("remove_replication_target", name + "/" + cluster, "ok");
+        return ReplicationTargetView.from(existing);
+    }
+
     public SubscriptionStatus status(String name) {
         find(name);
         return manager.status(name).orElseThrow(() -> ApiException.notFound("subscription [" + name + "] not found"));
     }
 
-    public List<TargetEventView> events(String name, String service, Integer limit) {
+    public List<TargetEventView> events(String name, String service, String cluster, Integer limit) {
         find(name);
         int effective = limit == null ? DEFAULT_EVENT_LIMIT : Math.max(1, Math.min(limit, MAX_EVENT_LIMIT));
-        List<TargetEvent> rows = targetEvents.find(name, service, effective);
+        List<TargetEvent> rows = targetEvents.find(name, service, cluster, effective);
         List<TargetEventView> views = new ArrayList<>(rows.size());
         for (TargetEvent row : rows) {
             views.add(TargetEventView.from(row));
@@ -388,6 +500,24 @@ public class SubscriptionService {
         }
     }
 
+    /** 复制目标的归属与冲突检查(issue 27):与订阅创建同语义,只是作用在目标集群上。 */
+    private void verifyTargetOwnership(Subscription subscription, KongCluster cluster) {
+        if (subscription.discoverAll()) {
+            return;
+        }
+        Registry registry = findRegistry(subscription.registry());
+        Map<String, String> resolved = resolve(subscription, registry);
+        for (String upstream : resolved.values()) {
+            if (subscriptions.upstreamInUse(cluster.name(), upstream, subscription.name())) {
+                throw ApiException.conflict("upstream [" + upstream + "] is already managed by another subscription");
+            }
+        }
+        KongAdminClient client = new KongAdminClient(cluster, secrets);
+        for (String upstream : resolved.values()) {
+            verifyOneUpstream(client, subscription, null, upstream);
+        }
+    }
+
     private void verifyOneUpstream(KongAdminClient client, Subscription subscription, ServiceRef ref, String upstream) {
         Optional<UpstreamInfo> info;
         try {
@@ -399,7 +529,7 @@ public class SubscriptionService {
             return;
         }
         boolean ours = info.get().tags().contains("nacos-sync");
-        boolean explicit = ref.upstream() != null;
+        boolean explicit = ref != null && ref.upstream() != null;
         if (!ours && !(explicit && subscription.adoptExisting())) {
             throw ApiException.conflict("upstream [" + upstream + "] already exists and is not managed by nacos-sync; "
                     + "use an explicit upstream name with adopt_existing=true to take it over");

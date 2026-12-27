@@ -70,13 +70,31 @@ public class NksApiClient {
         return get("/api/v1/subscriptions/" + encode(name) + "/status");
     }
 
-    public JsonNode subscriptionEvents(String name, String service, Integer limit) {
+    public JsonNode subscriptionEvents(String name, String service, String cluster, Integer limit) {
         return get(
                 "/api/v1/subscriptions/" + encode(name) + "/events",
                 "service",
                 service,
+                "cluster",
+                cluster,
                 "limit",
                 limit == null ? null : String.valueOf(limit));
+    }
+
+    public JsonNode listReplicationTargets(String subscription) {
+        return get("/api/v1/subscriptions/" + encode(subscription) + "/targets");
+    }
+
+    public JsonNode addReplicationTarget(String subscription, JsonNode body) {
+        return send("POST", "/api/v1/subscriptions/" + encode(subscription) + "/targets", body);
+    }
+
+    public JsonNode updateReplicationTarget(String subscription, String cluster, JsonNode body) {
+        return send("PUT", "/api/v1/subscriptions/" + encode(subscription) + "/targets/" + encode(cluster), body);
+    }
+
+    public JsonNode deleteReplicationTarget(String subscription, String cluster) {
+        return send("DELETE", "/api/v1/subscriptions/" + encode(subscription) + "/targets/" + encode(cluster), null);
     }
 
     public JsonNode syncSubscription(String name, JsonNode body) {

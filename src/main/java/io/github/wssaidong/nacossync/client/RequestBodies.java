@@ -34,6 +34,60 @@ public final class RequestBodies {
         return body;
     }
 
+    public static JsonNode replicationTargetBody(String kongCluster, String syncPolicy, Boolean enabled) {
+        return replicationTarget()
+                .kongCluster(kongCluster)
+                .syncPolicy(syncPolicy)
+                .enabled(enabled)
+                .build();
+    }
+
+    public static ReplicationTargetBodyBuilder replicationTarget() {
+        return new ReplicationTargetBodyBuilder();
+    }
+
+    public static final class ReplicationTargetBodyBuilder {
+
+        private String kongCluster;
+        private String syncPolicy;
+        private Boolean enabled;
+
+        public ReplicationTargetBodyBuilder kongCluster(String value) {
+            this.kongCluster = value;
+            return this;
+        }
+
+        public ReplicationTargetBodyBuilder syncPolicy(String value) {
+            this.syncPolicy = value;
+            return this;
+        }
+
+        public ReplicationTargetBodyBuilder enabled(Boolean value) {
+            this.enabled = value;
+            return this;
+        }
+
+        public JsonNode build() {
+            ObjectNode body = FACTORY.objectNode();
+            putIfNotNull(body, "kong_cluster", kongCluster);
+            if (syncPolicy != null && !syncPolicy.isBlank()) {
+                ObjectNode override = FACTORY.objectNode();
+                override.set("sync_policy", parseJson(syncPolicy, "sync-policy"));
+                body.set("config_override", override);
+            }
+            putIfNotNull(body, "enabled", enabled);
+            return body;
+        }
+
+        private JsonNode parseJson(String json, String field) {
+            try {
+                return JsonMapper.builder().build().readTree(json);
+            } catch (JacksonException e) {
+                throw new ApiClientException("--" + field + " is not valid JSON: " + e.getMessage(), null, e);
+            }
+        }
+    }
+
     public static final class SubscriptionBodyBuilder {
 
         private String name;

@@ -15,7 +15,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * MCP 工具面(issue 24):11 个工具,语义与 REST 一致;上游失败返回可读 error,进程不退出。
+ * MCP 工具面(issue 24,规则工具见 issue 27):语义与 REST 一致;上游失败返回可读 error,进程不退出。
  */
 public final class NksMcpTools {
 
@@ -78,10 +78,14 @@ public final class NksMcpTools {
                 client,
                 "subscription_events",
                 "查看订阅的 target 变更事件",
-                props(entry("name", str("订阅名")), entry("service", str("按服务名过滤")), entry("limit", intg("最多返回条数"))),
+                props(
+                        entry("name", str("订阅名")),
+                        entry("service", str("按服务名过滤")),
+                        entry("cluster", str("按目标 Kong 集群名过滤")),
+                        entry("limit", intg("最多返回条数"))),
                 List.of("name"),
                 args -> client.subscriptionEvents(
-                        required(args, "name"), arg(args, "service"), intArg(args, "limit"))));
+                        required(args, "name"), arg(args, "service"), arg(args, "cluster"), intArg(args, "limit"))));
         tools.add(tool(
                 client,
                 "subscription_sync",
@@ -119,6 +123,57 @@ public final class NksMcpTools {
                 List.of("name"),
                 args -> client.deleteSubscription(
                         required(args, "name"), boolArg(args, "cleanup"), boolArg(args, "dryRun"))));
+        tools.addAll(replicationTargetTools(client));
+        return tools;
+    }
+
+    private static List<SyncToolSpecification> replicationTargetTools(NksApiClient client) {
+        List<SyncToolSpecification> tools = new ArrayList<>();
+        tools.add(tool(
+                client,
+                "subscription_targets_list",
+                "列出订阅的复制目标 Kong 集群",
+                props(entry("name", str("订阅名"))),
+                List.of("name"),
+                args -> client.listReplicationTargets(required(args, "name"))));
+        tools.add(tool(
+                client,
+                "subscription_targets_add",
+                "为订阅增加一个复制目标 Kong 集群(多集群容灾复制)",
+                props(
+                        entry("name", str("订阅名")),
+                        entry("kong_cluster", str("目标 Kong 集群名")),
+                        entry("sync_policy", str("该目标的 sync_policy JSON 字符串,覆盖订阅策略")),
+                        entry("enabled", bool("是否启用(默认 true)"))),
+                List.of("name", "kong_cluster"),
+                args -> client.addReplicationTarget(
+                        required(args, "name"),
+                        RequestBodies.replicationTargetBody(
+                                required(args, "kong_cluster"),
+                                arg(args, "sync_policy"),
+                                boolOrNull(args, "enabled")))));
+        tools.add(tool(
+                client,
+                "subscription_targets_update",
+                "更新订阅的复制目标(仅提交给定字段)",
+                props(
+                        entry("name", str("订阅名")),
+                        entry("kong_cluster", str("目标 Kong 集群名")),
+                        entry("sync_policy", str("该目标的 sync_policy JSON 字符串")),
+                        entry("enabled", bool("是否启用"))),
+                List.of("name", "kong_cluster"),
+                args -> client.updateReplicationTarget(
+                        required(args, "name"),
+                        required(args, "kong_cluster"),
+                        RequestBodies.replicationTargetBody(
+                                null, arg(args, "sync_policy"), boolOrNull(args, "enabled")))));
+        tools.add(tool(
+                client,
+                "subscription_targets_remove",
+                "移除订阅的复制目标",
+                props(entry("name", str("订阅名")), entry("kong_cluster", str("目标 Kong 集群名"))),
+                List.of("name", "kong_cluster"),
+                args -> client.deleteReplicationTarget(required(args, "name"), required(args, "kong_cluster"))));
         return tools;
     }
 
