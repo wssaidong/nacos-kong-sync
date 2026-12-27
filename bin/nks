@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# nacos-kong-sync CLI 包装脚本(issue 24):定位主 jar 后以客户端模式运行。
+# jar 位置优先级:环境变量 NKS_JAR > ../target/nacos-kong-sync-*.jar > ../lib/nacos-kong-sync-*.jar
+set -euo pipefail
+
+if [[ -n "${NKS_JAR:-}" ]]; then
+  jar="$NKS_JAR"
+else
+  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  jar=""
+  for candidate in "$here"/../target/nacos-kong-sync-*.jar "$here"/../lib/nacos-kong-sync-*.jar; do
+    if [[ -f "$candidate" && "$candidate" != *-sources.jar && "$candidate" != *-javadoc.jar ]]; then
+      jar="$candidate"
+      break
+    fi
+  done
+  if [[ -z "$jar" ]]; then
+    echo "nks: 未找到 nacos-kong-sync jar,请先构建(./mvnw package)或设置 NKS_JAR" >&2
+    exit 1
+  fi
+fi
+
+if [[ -n "${JAVA_HOME:-}" ]]; then
+  java_cmd="$JAVA_HOME/bin/java"
+else
+  java_cmd="java"
+fi
+
+exec "$java_cmd" -jar "$jar" "$@"

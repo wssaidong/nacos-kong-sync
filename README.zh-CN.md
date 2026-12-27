@@ -13,6 +13,7 @@
 - Nacos：1.x、2.x、3.x 同时接入。2.x/3.x 默认用官方 Java 客户端接收「变了」的信号，实例列表每次用 HTTP 现拉；1.x 只有 HTTP 轮询；也可显式指定 `transport=poll`。
 - 参考 Higress Nacos 服务注册能力：支持 `services: "*"` 通配符自动发现（分页服务列表、过滤 `consumers:`、动态增删服务、Nacos 3.x admin 服务列表）、注册中心级 `vport` 虚拟端口（默认 + 按服务/upstream 覆盖）、实例 metadata 过滤（忽略 `register-resource=mcp-bridge` 的 MCP 资源）；详见 [docs/higress-nacos-parity.md](docs/higress-nacos-parity.md)。
 - 管理 API：Kong 集群、Nacos 注册中心、订阅的增删改查，状态查询，手动触发对账；`X-API-Key` 鉴权。
+- CLI 与 MCP：`bin/nks` 命令行与 `--mcp` stdio 工具面都是管理 API 的薄客户端，语义与 REST 完全一致；`--mcp` 模式只起工具循环，不起 web/reconciler，不读写数据目录与 `.nks-lock`。
 - Web 控制台：浏览器打开 `http://<host>:8080/`，输入 `NKS_API_KEY` 即可可视化管理 Kong 集群、Nacos 注册中心（含 VPort）、订阅与目标状态；支持同步观测（数据一致率、期望/实际 Targets 差异、滞后检测、Prometheus 指标、自动刷新）、手动同步、响应式布局，原生静态资源无外部 CDN 依赖。
 - 存储：SQLite（WAL）+ 编号 SQL 迁移脚本，配置都在一个文件里，备份即恢复。
 - 可靠性：拉不到 Nacos/Kong 时不动 Kong；空结果先 5 秒复查，再按 `empty_grace_sec`（默认 300 秒，0 立即摘，-1 永不摘）摘除；失败按 1/2/4/8/16/30 秒退避；Kong 401/403 停写 60 秒；同一服务连续 5 轮写入记漂移告警。
@@ -24,6 +25,8 @@
 ```mermaid
 flowchart LR
   Admin["管理端 / 运维"] -->|"X-API-Key"| Api["管理 API<br/>api/"]
+  Cli["运维终端<br/>bin/nks CLI"] -->|"X-API-Key"| Api
+  AiCli["AI 客户端<br/>--mcp stdio"] -->|"X-API-Key"| Api
   Browser["浏览器<br/>Web 控制台"] -->|"公开静态资源"| Console["static/<br/>Web 控制台"]
   Browser -->|"X-API-Key /api/v1/*"| Api
   Console -.->|"调用同源 API"| Api
@@ -144,6 +147,54 @@ curl -sS -H 'X-API-Key: dev-key' http://127.0.0.1:8080/api/v1/subscriptions/demo
 完整接口、错误码与返回示例见 [docs/api.md](docs/api.md)，OpenAPI 定义见 [docs/openapi.yaml](docs/openapi.yaml)。
 
 
+## CLI（bin/nks）
+
+`nks` CLI 与 MCP 共用 `client/` 薄客户端模块，只调用管理 API，不在本机读写数据目录；语义与 REST 完全一致。全局选项：`--server`（默认 `http://localhost:8080`）与 `--api-key`（或环境变量 `NKS_API_KEY`）。
+
+```bash
+# 前提:服务端已启动并设置好 NKS_API_KEY(客户端与服务端用同一个变量名)
+export NKS_API_KEY=dev-key
+
+bin/nks subscription list --kong kong-local --registry nacos-local
+bin/nks subscription get demo
+bin/nks subscription create --name demo --kong-cluster kong-local --registry nacos-local \
+  --services demo-svc --namespace public
+bin/nks subscription update demo --services '["a","b"]'   # 仅提交指定字段
+bin/nks subscription delete demo --cleanup --dry-run      # 清理预演;去掉 --dry-run 真正执行
+bin/nks subscription status demo
+bin/nks subscription events demo --service demo-svc --limit 20
+bin/nks subscription sync demo
+bin/nks registry list
+bin/nks registry notify nacos-local --services a,b
+bin/nks cluster list
+```
+
+失败时以非零码退出并在 stderr 输出可读错误；`nks --help`、`nks subscription --help`、`nks subscription create --help` 等各级帮助均可用。`bin/nks` 会在同级 `../target/` 或 `../lib/` 定位主 jar（可用 `NKS_JAR` 显式指定），也可直接 `java -jar nacos-kong-sync.jar subscription list`。
+
+## MCP（--mcp）
+
+`--mcp` 模式把同一套 REST 能力以 MCP tools 暴露给 AI 客户端（stdio transport，基于官方 `io.modelcontextprotocol` Java SDK 实现，与 Spring Boot 4.2 同源的 Jackson 3）。该模式只起 stdio 工具循环：不启动 web/reconciler，不读写数据目录，不触碰 `.nks-lock`，nks 主实例照常独立运行——AI 客户端按会话启停 MCP 进程不影响对账单例。
+
+工具面（11 个，与 CLI 一一对应）：`subscription_list` / `subscription_get` / `subscription_create` / `subscription_update` / `subscription_delete`（`cleanup`、`dryRun` 入参）/ `subscription_status` / `subscription_events` / `subscription_sync`、`registry_list` / `registry_notify`、`kong_cluster_list`。上游不可达或鉴权失败时，工具返回可读 error 结果，进程不崩溃、不挂死。
+
+Claude Code 配置示例（`~/.claude.json` 的 `mcpServers` 或项目 `.mcp.json`，复制即用）：
+
+```json
+{
+  "mcpServers": {
+    "nacos-kong-sync": {
+      "command": "java",
+      "args": [
+        "-jar", "/opt/nacos-kong-sync/nacos-kong-sync-0.3.0.jar", "--mcp",
+        "--server", "http://127.0.0.1:8080"
+      ],
+      "env": { "NKS_API_KEY": "replace-with-your-key" }
+    }
+  }
+}
+```
+
+
 ## Web 控制台
 
 启动后浏览器访问 `http://<host>:8080/`（端口由 `NKS_LISTEN` / `NKS_PORT` 决定），输入服务端配置的 `NKS_API_KEY` 解锁：
@@ -191,6 +242,9 @@ curl -sS -H 'X-API-Key: dev-key' http://127.0.0.1:8080/api/v1/subscriptions/demo
 ```
 src/main/java/io/github/wssaidong/nacossync/
   api/        管理 API 控制器、请求/响应模型、校验、API Key 过滤、审计日志、全局异常
+  client/     管理 API 薄客户端(api-client,MCP 与 CLI 共用)
+  cli/        picocli 命令行(nks,各级 --help)
+  mcp/        MCP stdio 工具面(官方 MCP Java SDK)
   config/     配置属性、数据目录准备、端口与共享 bean
   domain/     KongCluster、Registry、Subscription、ServiceRef、Instance、Target、UpstreamConfig、UpstreamInfo
   store/      SQLite 仓储、编号 SQL 迁移器(SchemaMigrator)
@@ -204,6 +258,7 @@ src/main/java/io/github/wssaidong/nacossync/
   metrics/    Micrometer 指标
 src/main/resources/db/migration/  编号 SQL 迁移脚本
 src/main/resources/static/        Web 控制台静态资源(index.html、assets/*、favicon.svg)
+bin/nks                           CLI 包装脚本(定位主 jar 后以客户端模式运行)
 src/test/java/                     单元测试与 MockWebServer 集成测试
 compose/                           本地 Nacos/Kong PostgreSQL 联调环境
 charts/nacos-kong-sync/           Helm Chart（Deployment/Service/PVC/Secret/Ingress，OCI 发布）
