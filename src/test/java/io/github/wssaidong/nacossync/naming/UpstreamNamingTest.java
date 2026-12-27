@@ -87,6 +87,17 @@ class UpstreamNamingTest {
     }
 
     @Test
+    void isToolOwnedRequiresNacosPrefixAndServiceSegment() {
+        assertThat(UpstreamNaming.isToolOwned("nacos.nacos-a.public.demo-svc")).isTrue();
+        assertThat(UpstreamNaming.isToolOwned("nacos.nacos-a.public.my-group.demo-svc")).isTrue();
+        assertThat(UpstreamNaming.isToolOwned("nacos.nacos-a.public")).isFalse();
+        assertThat(UpstreamNaming.isToolOwned("other.nacos-a.public.demo-svc")).isFalse();
+        assertThat(UpstreamNaming.isToolOwned("existing.upstream")).isFalse();
+        assertThat(UpstreamNaming.isToolOwned("NACOS.nacos-a.public.demo-svc")).isFalse();
+        assertThat(UpstreamNaming.isToolOwned(null)).isFalse();
+    }
+
+    @Test
     void resolvesMixedServiceWritings() {
         Subscription subscription = new Subscription(
                 "demo",

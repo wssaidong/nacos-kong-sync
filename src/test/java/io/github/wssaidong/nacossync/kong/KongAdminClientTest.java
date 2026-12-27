@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.wssaidong.nacossync.domain.KongCluster;
+import io.github.wssaidong.nacossync.domain.KongServiceInfo;
 import io.github.wssaidong.nacossync.domain.Target;
 import io.github.wssaidong.nacossync.domain.UpstreamConfig;
 import io.github.wssaidong.nacossync.domain.UpstreamInfo;
@@ -339,6 +340,73 @@ class KongAdminClientTest {
         server.shutdown();
         assertThatThrownBy(() -> new KongAdminClient(cluster, secrets).findUpstream("u"))
                 .isInstanceOf(KongRequestException.class);
+    }
+
+    @Test
+    void deleteUpstreamMapsStatuses() throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(204));
+        client().deleteUpstream("nacos.a.b.demo");
+        RecordedRequest delete = server.takeRequest();
+        assertThat(delete.getMethod()).isEqualTo("DELETE");
+        assertThat(delete.getPath()).isEqualTo("/upstreams/nacos.a.b.demo");
+        assertThat(delete.getHeader("Content-Type")).isNull();
+
+        server.enqueue(new MockResponse().setResponseCode(404));
+        client().deleteUpstream("gone");
+        server.takeRequest();
+
+        server.enqueue(new MockResponse().setResponseCode(400));
+        assertThatThrownBy(() -> client().deleteUpstream("bad"))
+                .isInstanceOf(KongRequestException.class)
+                .hasMessageContaining("400");
+    }
+
+    @Test
+    void listUpstreamsByTagFiltersAndFollowsPagination() throws Exception {
+        server.enqueue(new MockResponse()
+                .setBody("{\"data\":[{\"id\":\"u1\",\"name\":\"nacos.a.b.c\",\"tags\":[\"nacos-sync:sub-a\"]}],"
+                        + "\"offset\":\"next-page\"}"));
+        server.enqueue(new MockResponse()
+                .setBody("{\"data\":[{\"id\":\"u2\",\"name\":\"nacos.a.b.d\",\"tags\":[\"nacos-sync:sub-a\"]}]}"));
+
+        List<UpstreamInfo> result = client().listUpstreamsByTag("nacos-sync:sub-a");
+
+        assertThat(result).hasSize(2);
+        assertThat(result.get(0).name()).isEqualTo("nacos.a.b.c");
+        assertThat(result.get(1).name()).isEqualTo("nacos.a.b.d");
+        RecordedRequest first = server.takeRequest();
+        assertThat(first.getMethod()).isEqualTo("GET");
+        assertThat(first.getPath()).isEqualTo("/upstreams?tags=nacos-sync%3Asub-a&size=1000");
+        RecordedRequest second = server.takeRequest();
+        assertThat(second.getPath()).isEqualTo("/upstreams?tags=nacos-sync%3Asub-a&size=1000&offset=next-page");
+    }
+
+    @Test
+    void listUpstreamsByTagHandlesEmptyMissingAndError() {
+        server.enqueue(new MockResponse().setBody("{\"data\":[]}"));
+        assertThat(client().listUpstreamsByTag("nacos-sync:none")).isEmpty();
+
+        server.enqueue(new MockResponse().setResponseCode(404));
+        assertThat(client().listUpstreamsByTag("nacos-sync:none")).isEmpty();
+
+        server.enqueue(new MockResponse().setResponseCode(500));
+        assertThatThrownBy(() -> client().listUpstreamsByTag("bad"))
+                .isInstanceOf(KongRequestException.class);
+    }
+
+    @Test
+    void listServiceHostsReadsPaginatedServiceList() throws Exception {
+        server.enqueue(new MockResponse()
+                .setBody("{\"data\":[{\"id\":\"s1\",\"host\":\"nacos.a.b.c\"},{\"id\":\"s2\",\"host\":\"10.0.0.5\"}],"
+                        + "\"offset\":\"next-page\"}"));
+        server.enqueue(new MockResponse().setBody("{\"data\":[]}"));
+
+        List<KongServiceInfo> services = client().listServices();
+
+        assertThat(services).hasSize(2);
+        assertThat(services.get(0).host()).isEqualTo("nacos.a.b.c");
+        assertThat(server.takeRequest().getPath()).isEqualTo("/services?size=1000");
+        assertThat(server.takeRequest().getPath()).isEqualTo("/services?size=1000&offset=next-page");
     }
 
     @Test
