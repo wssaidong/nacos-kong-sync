@@ -423,4 +423,18 @@ public final class ApiModels {
     }
 
     public record TriggeredView(List<String> triggered) {}
+
+    /** 解绑清理报告(issue 22):deleted 为已删/将删清单,skipped 为被 Kong Service 引用跳过,warnings 为非本工具命名规范。 */
+    public record SubscriptionCleanupView(
+            String subscription,
+            boolean dryRun,
+            List<CleanupUpstreamView> deleted,
+            List<CleanupSkippedView> skipped,
+            List<CleanupWarningView> warnings) {}
+
+    public record CleanupUpstreamView(String upstream, List<String> targets) {}
+
+    public record CleanupSkippedView(String upstream, String reason, List<String> referencedBy) {}
+
+    public record CleanupWarningView(String upstream, String reason) {}
 }

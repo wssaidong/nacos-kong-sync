@@ -154,10 +154,41 @@ Kong 集群状态示例：
 | `GET` | `/api/v1/subscriptions?kong=&registry=` | 列出，可按 Kong 集群/注册中心过滤 |
 | `GET` | `/api/v1/subscriptions/{name}` | 查询 |
 | `PUT` | `/api/v1/subscriptions/{name}` | 修改可写字段并重启该订阅同步器 |
-| `DELETE` | `/api/v1/subscriptions/{name}` | 删除；Kong 上 upstream/targets 保留 |
+| `DELETE` | `/api/v1/subscriptions/{name}` | 删除订阅；默认不动 Kong 上已同步的 upstream/targets；`?cleanup=true` 额外清理，`&dryRun=true` 只返回将删清单不执行 |
 | `POST` | `/api/v1/subscriptions/{name}/sync` | 立即触发对账；body 可带 `{"services": ["demo-svc"]}`，留空触发全部 |
 | `GET` | `/api/v1/subscriptions/{name}/status` | 每个服务的期望、实际、状态、最近时间与错误 |
 | `GET` | `/api/v1/subscriptions/{name}/events` | target 变更历史（add/patch/remove、前后权重、时间）；可按 `service` 过滤，`limit` 默认 100、上限 1000，按时间倒序 |
+
+#### `DELETE /api/v1/subscriptions/{name}?cleanup=true`（解绑清理，issue 22）
+
+默认（不带 `cleanup`）行为不变：只删本地绑定，Kong 上 upstream/targets 保留。带 `cleanup=true` 时按三道防护清理该订阅创建的全部 Upstream 及其 Targets，顺序为先 Targets 后 Upstream：
+
+1. **Ownership 校验**：仅删除符合本工具命名规范（`nacos.<registry>.<namespace>[.<group>].<service>`）的 Upstream；不符合的（如显式命名/人工接管过的）跳过并列入 `warnings`
+2. **引用检查**：被 Kong Service 引用（`service.host == upstream 名`）的 Upstream 默认跳过并列入 `skipped`，避免路由悬空 503
+3. **Dry-run**：`cleanup=true&dryRun=true` 只返回将删除清单（upstream 与 targets），不执行任何删除
+
+清理成功才删除本地绑定；清理过程中 Kong 访问失败返回 `422`，绑定保留可重试。`dryRun=true` 不带 `cleanup=true` 时按普通删除处理。
+
+清理响应示例（`200`，`data` 为清理报告；默认删除时 `data` 为 `null`）：
+
+```json
+{
+  "success": true, "code": 0, "message": null,
+  "data": {
+    "subscription": "demo",
+    "dry_run": false,
+    "deleted": [
+      {"upstream": "nacos.nacos-a.public.demo-svc", "targets": ["10.0.0.1:8001"]}
+    ],
+    "skipped": [
+      {"upstream": "nacos.nacos-a.public.user-svc", "reason": "referenced by Kong service", "referenced_by": ["web-svc"]}
+    ],
+    "warnings": [
+      {"upstream": "existing.upstream", "reason": "not managed by nacos-sync naming convention (nacos.*)"}
+    ]
+  }
+}
+```
 
 状态响应示例：
 

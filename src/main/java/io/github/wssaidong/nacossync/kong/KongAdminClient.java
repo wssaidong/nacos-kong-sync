@@ -2,6 +2,7 @@ package io.github.wssaidong.nacossync.kong;
 
 import cn.hutool.core.util.URLUtil;
 import io.github.wssaidong.nacossync.domain.KongCluster;
+import io.github.wssaidong.nacossync.domain.KongServiceInfo;
 import io.github.wssaidong.nacossync.domain.Target;
 import io.github.wssaidong.nacossync.domain.UpstreamConfig;
 import io.github.wssaidong.nacossync.domain.UpstreamInfo;
@@ -217,6 +218,15 @@ public class KongAdminClient implements KongGateway {
         throw error("delete target [" + targetId + "] on [" + upstream + "]", response);
     }
 
+    /** 删除 upstream(解绑清理用,issue 22):调用方需保证已清空 targets;404 视为已删除。 */
+    public void deleteUpstream(String name) {
+        KongResponse response = send(HttpMethod.DELETE, "/upstreams/" + segment(name), null, true);
+        if (isSuccess(response.status()) || response.status() == 404) {
+            return;
+        }
+        throw error("delete upstream [" + name + "]", response);
+    }
+
     @Override
     public Optional<UpstreamInfo> findUpstream(String name) {
         KongResponse response = send(HttpMethod.GET, "/upstreams/" + segment(name), null, false);
@@ -226,24 +236,57 @@ public class KongAdminClient implements KongGateway {
         if (response.status() != 200) {
             throw error("get upstream [" + name + "]", response);
         }
-        JsonNode root = JsonCodec.MAPPER.readTree(response.body());
-        List<String> tags = new ArrayList<>();
-        for (JsonNode tag : root.path("tags")) {
-            tags.add(tag.asText());
+        return Optional.of(parseUpstream(JsonCodec.MAPPER.readTree(response.body())));
+    }
+
+    /** 列出带指定 tag 的全部 upstream(分页读全,解绑清理的候选发现用,issue 22)。 */
+    public List<UpstreamInfo> listUpstreamsByTag(String tag) {
+        List<UpstreamInfo> result = new ArrayList<>();
+        String firstPath = "/upstreams?tags=" + encodeQuery(tag) + "&size=1000";
+        String path = firstPath;
+        int pages = 0;
+        while (path != null && pages++ < 10_000) {
+            KongResponse response = send(HttpMethod.GET, path, null, false);
+            if (response.status() == 404) {
+                return result;
+            }
+            if (response.status() != 200) {
+                throw error("list upstreams by tag [" + tag + "]", response);
+            }
+            JsonNode root = JsonCodec.MAPPER.readTree(response.body());
+            for (JsonNode node : root.path("data")) {
+                result.add(parseUpstream(node));
+            }
+            path = nextListPath(root, firstPath);
         }
-        return Optional.of(new UpstreamInfo(
-                root.path("id").asText(""),
-                root.path("name").asText(name),
-                tags,
-                textOrNull(root, "algorithm"),
-                textOrNull(root, "hash_on"),
-                textOrNull(root, "hash_fallback"),
-                textOrNull(root, "hash_on_header"),
-                textOrNull(root, "hash_fallback_header"),
-                root.path("slots").isNumber() ? root.path("slots").asInt() : null,
-                root.path("healthchecks").isObject()
-                        ? JsonCodec.MAPPER.convertValue(root.path("healthchecks"), Map.class)
-                        : null));
+        return result;
+    }
+
+    /** 列出全部 Kong service(引用检查用,issue 22):service.host 等于 upstream 名即被引用。 */
+    public List<KongServiceInfo> listServices() {
+        List<KongServiceInfo> result = new ArrayList<>();
+        String firstPath = "/services?size=1000";
+        String path = firstPath;
+        int pages = 0;
+        while (path != null && pages++ < 10_000) {
+            KongResponse response = send(HttpMethod.GET, path, null, false);
+            if (response.status() == 404) {
+                return result;
+            }
+            if (response.status() != 200) {
+                throw error("list services", response);
+            }
+            JsonNode root = JsonCodec.MAPPER.readTree(response.body());
+            for (JsonNode node : root.path("data")) {
+                String name = textOrNull(node, "name");
+                result.add(new KongServiceInfo(
+                        node.path("id").asText(""),
+                        name == null ? "" : name,
+                        node.path("host").asText("")));
+            }
+            path = nextListPath(root, firstPath);
+        }
+        return result;
     }
 
     @Override
@@ -262,6 +305,26 @@ public class KongAdminClient implements KongGateway {
         if (!isSuccess(response.status())) {
             throw error("patch tags of upstream [" + name + "]", response);
         }
+    }
+
+    private static UpstreamInfo parseUpstream(JsonNode root) {
+        List<String> tags = new ArrayList<>();
+        for (JsonNode tag : root.path("tags")) {
+            tags.add(tag.asText());
+        }
+        return new UpstreamInfo(
+                root.path("id").asText(""),
+                root.path("name").asText(""),
+                tags,
+                textOrNull(root, "algorithm"),
+                textOrNull(root, "hash_on"),
+                textOrNull(root, "hash_fallback"),
+                textOrNull(root, "hash_on_header"),
+                textOrNull(root, "hash_fallback_header"),
+                root.path("slots").isNumber() ? root.path("slots").asInt() : null,
+                root.path("healthchecks").isObject()
+                        ? JsonCodec.MAPPER.convertValue(root.path("healthchecks"), Map.class)
+                        : null);
     }
 
     private static void applyConfig(Map<String, Object> body, UpstreamConfig config) {
@@ -286,6 +349,24 @@ public class KongAdminClient implements KongGateway {
     private static String textOrNull(JsonNode root, String field) {
         JsonNode node = root.path(field);
         return node.isTextual() && !node.asText().isEmpty() ? node.asText() : null;
+    }
+
+    /** 列表接口的下一页路径:优先 next(绝对 URL 去域),退化用首路径追加 offset。 */
+    private static String nextListPath(JsonNode root, String firstPath) {
+        JsonNode next = root.path("next");
+        if (next.isString() && !next.asText().isBlank()) {
+            String raw = next.asText();
+            if (raw.startsWith("http://") || raw.startsWith("https://")) {
+                URI uri = URI.create(raw);
+                return uri.getRawPath() + (uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery());
+            }
+            return raw;
+        }
+        JsonNode offset = root.path("offset");
+        if (offset.isString() && !offset.asText().isBlank()) {
+            return firstPath + "&offset=" + encodeQuery(offset.asText());
+        }
+        return null;
     }
 
     private static String nextPath(JsonNode root, String upstream) {

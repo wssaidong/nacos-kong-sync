@@ -41,6 +41,14 @@ public final class UpstreamNaming {
         return cleaned;
     }
 
+    /** 判断是否为本工具派生命名(ownership 判断依据,issue 22):nacos.<registry>.<namespace>[.<group>].<service>。 */
+    public static boolean isToolOwned(String name) {
+        if (name == null || !name.startsWith(PREFIX + ".")) {
+            return false;
+        }
+        return name.split("\\.").length >= 4;
+    }
+
     public static void validateExplicit(String name) {
         if (name == null || name.isEmpty()) {
             throw new NameValidationException("upstream name must not be empty");
