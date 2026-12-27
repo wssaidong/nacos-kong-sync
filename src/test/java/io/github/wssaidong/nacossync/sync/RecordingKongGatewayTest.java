@@ -109,7 +109,7 @@ class RecordingKongGatewayTest {
     }
 
     private RecordingKongGateway gateway(Map<String, String> serviceToUpstream) {
-        return new RecordingKongGateway(delegate, events, "sub-a", serviceToUpstream, 200);
+        return new RecordingKongGateway(delegate, events, "sub-a", "kong-a", serviceToUpstream, 200);
     }
 
     static class StubRepository extends TargetEventRepository {

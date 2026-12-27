@@ -49,7 +49,7 @@ class NksMcpToolsTest {
     }
 
     @Test
-    void coversElevenTools() {
+    void coversAllTools() {
         assertThat(tools.keySet())
                 .containsExactlyInAnyOrder(
                         "subscription_list",
@@ -60,6 +60,10 @@ class NksMcpToolsTest {
                         "subscription_status",
                         "subscription_events",
                         "subscription_sync",
+                        "subscription_targets_list",
+                        "subscription_targets_add",
+                        "subscription_targets_update",
+                        "subscription_targets_remove",
                         "registry_list",
                         "registry_notify",
                         "kong_cluster_list");
@@ -205,5 +209,70 @@ class NksMcpToolsTest {
                                 result.content().get(0))
                         .text())
                 .contains("cannot connect to");
+    }
+
+    @Test
+    void replicationTargetToolsHitPathsAndBodies() throws Exception {
+        enqueue("{\"success\":true,\"code\":0,\"data\":{\"items\":[],\"total\":0}}");
+        CallToolResult list = call("subscription_targets_list", Map.of("name", "sub-a"));
+        assertThat(server.takeRequest().getPath()).isEqualTo("/api/v1/subscriptions/sub-a/targets");
+        assertThat(list.isError()).isNotEqualTo(Boolean.TRUE);
+
+        enqueue("{\"success\":true,\"code\":0,\"data\":{}}");
+        call("subscription_targets_add", Map.of("name", "sub-a", "kong_cluster", "kong-b"));
+        RecordedRequest add = server.takeRequest();
+        assertThat(add.getPath()).isEqualTo("/api/v1/subscriptions/sub-a/targets");
+        assertThat(add.getBody().readUtf8()).isEqualTo("{\"kong_cluster\":\"kong-b\"}");
+
+        enqueue("{\"success\":true,\"code\":0,\"data\":{}}");
+        call(
+                "subscription_targets_add",
+                Map.of(
+                        "name",
+                        "sub-a",
+                        "kong_cluster",
+                        "kong-b",
+                        "sync_policy",
+                        "{\"drain_sec\":20}",
+                        "enabled",
+                        true));
+        RecordedRequest addWithPolicy = server.takeRequest();
+        String addBody = addWithPolicy.getBody().readUtf8();
+        assertThat(addBody).contains("\"sync_policy\":{\"drain_sec\":20}");
+        assertThat(addBody).contains("\"enabled\":true");
+
+        enqueue("{\"success\":true,\"code\":0,\"data\":{}}");
+        call("subscription_targets_update", Map.of("name", "sub-a", "kong_cluster", "kong-b", "enabled", false));
+        RecordedRequest update = server.takeRequest();
+        assertThat(update.getMethod()).isEqualTo("PUT");
+        assertThat(update.getPath()).isEqualTo("/api/v1/subscriptions/sub-a/targets/kong-b");
+        assertThat(update.getBody().readUtf8()).isEqualTo("{\"enabled\":false}");
+
+        enqueue("{\"success\":true,\"code\":0,\"data\":{}}");
+        call("subscription_targets_remove", Map.of("name", "sub-a", "kong_cluster", "kong-b"));
+        RecordedRequest remove = server.takeRequest();
+        assertThat(remove.getMethod()).isEqualTo("DELETE");
+        assertThat(remove.getPath()).isEqualTo("/api/v1/subscriptions/sub-a/targets/kong-b");
+    }
+
+    @Test
+    void missingTargetArgumentReturnsReadableError() {
+        CallToolResult result = call("subscription_targets_add", Map.of("name", "sub-a"));
+
+        assertThat(result.isError()).isEqualTo(Boolean.TRUE);
+        assertThat(((io.modelcontextprotocol.spec.McpSchema.TextContent)
+                                result.content().get(0))
+                        .text())
+                .contains("missing required argument: kong_cluster");
+    }
+
+    @Test
+    void eventsToolPassesClusterFilter() throws Exception {
+        enqueue("{\"success\":true,\"code\":0,\"data\":{\"items\":[],\"total\":0}}");
+
+        call("subscription_events", Map.of("name", "sub-a", "cluster", "kong-b"));
+
+        RecordedRequest request = server.takeRequest();
+        assertThat(request.getPath()).isEqualTo("/api/v1/subscriptions/sub-a/events?cluster=kong-b");
     }
 }

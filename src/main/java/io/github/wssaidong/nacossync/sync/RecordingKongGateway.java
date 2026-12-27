@@ -24,6 +24,7 @@ public class RecordingKongGateway implements KongGateway {
     private final KongGateway delegate;
     private final TargetEventRepository events;
     private final String subscription;
+    private final String cluster;
     private final Map<String, String> serviceByUpstream;
     private final int maxRows;
     private final Map<String, Map<String, Target>> seenTargets = new ConcurrentHashMap<>();
@@ -32,11 +33,13 @@ public class RecordingKongGateway implements KongGateway {
             KongGateway delegate,
             TargetEventRepository events,
             String subscription,
+            String cluster,
             Map<String, String> serviceToUpstream,
             int maxRows) {
         this.delegate = delegate;
         this.events = events;
         this.subscription = subscription;
+        this.cluster = cluster;
         this.maxRows = maxRows;
         Map<String, String> reversed = new LinkedHashMap<>();
         for (Map.Entry<String, String> entry : serviceToUpstream.entrySet()) {
@@ -122,6 +125,7 @@ public class RecordingKongGateway implements KongGateway {
                     subscription,
                     serviceByUpstream.get(upstream),
                     upstream,
+                    cluster,
                     action,
                     target,
                     targetId,

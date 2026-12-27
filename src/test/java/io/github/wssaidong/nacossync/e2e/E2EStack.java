@@ -259,6 +259,33 @@ final class E2EStack implements AutoCloseable {
         return "http://127.0.0.1:" + kong301.getMappedPort(8001);
     }
 
+    /** 灾难演练(issue 27):暂停/恢复 Kong 3.0.1 容器,模拟灾站宕机与恢复。 */
+    void pauseKong301() {
+        DockerClientFactory.instance()
+                .client()
+                .pauseContainerCmd(kong301.getContainerId())
+                .exec();
+    }
+
+    void unpauseKong301() {
+        DockerClientFactory.instance()
+                .client()
+                .unpauseContainerCmd(kong301.getContainerId())
+                .exec();
+    }
+
+    @SuppressWarnings("IllegalCatch")
+    void unpauseKong301Quietly() {
+        if (kong301 == null) {
+            return;
+        }
+        try {
+            unpauseKong301();
+        } catch (Exception ignored) {
+            // 未处于暂停态或 Docker 不可用时忽略
+        }
+    }
+
     String nacos255Address() {
         return "127.0.0.1:" + nacos255.getMappedPort(8848);
     }

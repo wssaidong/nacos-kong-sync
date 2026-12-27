@@ -51,6 +51,36 @@ class RequestBodiesTest {
     }
 
     @Test
+    void replicationTargetBodyWrapsOverrideAndEnabled() {
+        JsonNode body = RequestBodies.replicationTargetBody("kong-b", "{\"drain_sec\":30}", Boolean.TRUE);
+
+        assertThat(body.get("kong_cluster").asText()).isEqualTo("kong-b");
+        assertThat(body.get("config_override")
+                        .get("sync_policy")
+                        .get("drain_sec")
+                        .asInt())
+                .isEqualTo(30);
+        assertThat(body.get("enabled").isBoolean()).isTrue();
+    }
+
+    @Test
+    void replicationTargetBodyOmitsMissingFields() {
+        JsonNode body = RequestBodies.replicationTargetBody("kong-b", null, null);
+
+        assertThat(body.size()).isEqualTo(1);
+        assertThat(body.has("config_override")).isFalse();
+        assertThat(body.has("enabled")).isFalse();
+    }
+
+    @Test
+    void replicationTargetInvalidPolicyJsonIsReadableError() {
+        assertThatThrownBy(() -> RequestBodies.replicationTargetBody("kong-b", "{bad", null))
+                .isInstanceOf(ApiClientException.class)
+                .hasMessageContaining("sync-policy")
+                .hasMessageContaining("JSON");
+    }
+
+    @Test
     void invalidJsonIsReadableError() {
         SubscriptionBodyBuilder builder = new SubscriptionBodyBuilder().services("{\"a\":");
 

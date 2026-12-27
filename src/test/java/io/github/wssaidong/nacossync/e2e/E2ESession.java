@@ -72,6 +72,16 @@ final class E2ESession {
         return expectCreated("create Kong cluster " + name, api.post("/api/v1/kong-clusters", body));
     }
 
+    ApiResult createKong(String name, String adminUrl, boolean readonly, int timeoutSec) throws Exception {
+        kongClusters.add(name);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("name", name);
+        body.put("admin_url", adminUrl);
+        body.put("readonly", readonly);
+        body.put("timeout_sec", timeoutSec);
+        return expectCreated("create Kong cluster " + name, api.post("/api/v1/kong-clusters", body));
+    }
+
     ApiResult createRegistry(
             String name,
             String address,
@@ -129,6 +139,15 @@ final class E2ESession {
 
     ApiResult createSubscription(String name, String kong, String registry, Object services) throws Exception {
         return createSubscription(name, kong, registry, services, false, 300);
+    }
+
+    ApiResult addReplicationTarget(String subscription, String kongCluster) throws Exception {
+        ApiResult result =
+                api.post("/api/v1/subscriptions/" + subscription + "/targets", Map.of("kong_cluster", kongCluster));
+        assertThat(result.status())
+                .as("add replication target " + kongCluster + " to " + subscription + " body=" + result.raw())
+                .isEqualTo(201);
+        return result;
     }
 
     ApiResult updateSubscription(String name, Map<String, Object> body) throws Exception {

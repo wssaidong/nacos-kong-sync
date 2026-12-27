@@ -218,6 +218,62 @@ class NksCliTest {
     }
 
     @Test
+    void replicationTargetCommandsHitPathsAndBodies() throws Exception {
+        enqueue("{\"success\":true,\"code\":0,\"data\":{\"items\":[],\"total\":0}}");
+        assertThat(run("subscription", "targets", "list", "sub-a")).isZero();
+        assertThat(server.takeRequest().getPath()).isEqualTo("/api/v1/subscriptions/sub-a/targets");
+        assertThat(stdout()).contains("total");
+
+        enqueue("{\"success\":true,\"code\":0,\"data\":{\"kong_cluster\":\"kong-b\"}}");
+        assertThat(run(
+                        "subscription",
+                        "targets",
+                        "add",
+                        "sub-a",
+                        "--kong-cluster",
+                        "kong-b",
+                        "--sync-policy",
+                        "{\"drain_sec\":30}",
+                        "--enabled",
+                        "false"))
+                .isZero();
+        RecordedRequest add = server.takeRequest();
+        assertThat(add.getPath()).isEqualTo("/api/v1/subscriptions/sub-a/targets");
+        String addBody = add.getBody().readUtf8();
+        assertThat(addBody).contains("\"kong_cluster\":\"kong-b\"");
+        assertThat(addBody).contains("\"sync_policy\":{\"drain_sec\":30}");
+        assertThat(addBody).contains("\"enabled\":false");
+
+        enqueue("{\"success\":true,\"code\":0,\"data\":{}}");
+        assertThat(run(
+                        "subscription",
+                        "targets",
+                        "update",
+                        "sub-a",
+                        "kong-b",
+                        "--sync-policy",
+                        "{\"weight_strategy\":\"raw\"}"))
+                .isZero();
+        RecordedRequest update = server.takeRequest();
+        assertThat(update.getMethod()).isEqualTo("PUT");
+        assertThat(update.getPath()).isEqualTo("/api/v1/subscriptions/sub-a/targets/kong-b");
+
+        enqueue("{\"success\":true,\"code\":0,\"data\":{}}");
+        assertThat(run("subscription", "targets", "remove", "sub-a", "kong-b")).isZero();
+        RecordedRequest remove = server.takeRequest();
+        assertThat(remove.getMethod()).isEqualTo("DELETE");
+        assertThat(remove.getPath()).isEqualTo("/api/v1/subscriptions/sub-a/targets/kong-b");
+    }
+
+    @Test
+    void targetsAddRequiresKongClusterOption() {
+        int code = run("subscription", "targets", "add", "sub-a");
+
+        assertThat(code).isNotZero();
+        assertThat(stderr()).contains("--kong-cluster");
+    }
+
+    @Test
     void apiFailureExitsNonZeroWithReadableError() {
         server.enqueue(new MockResponse()
                 .setResponseCode(404)

@@ -789,4 +789,11 @@ class AdminApiWebTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(JsonCodec.write(body)));
     }
+
+    /** 轮询等待某 Kong 上的 upstream target 权重到达期望值(供复制目标测试类复用)。 */
+    @SuppressWarnings("IllegalCatch")
+    static void awaitWeight(TestBackends.FakeKong backend, String upstream, int weight) throws Exception {
+        TestBackends.await(() -> backend.targetsOf(upstream).size() == 1
+                && backend.targetsOf(upstream).values().iterator().next().weight() == weight);
+    }
 }

@@ -669,14 +669,15 @@ public class SyncEngine implements AutoCloseable {
         }
         String worst = "synced";
         for (ServiceStatus status : services) {
-            if (severity(status.state()) > severity(worst)) {
+            if (stateSeverity(status.state()) > stateSeverity(worst)) {
                 worst = status.state();
             }
         }
         return worst;
     }
 
-    private static int severity(String state) {
+    /** 状态严重度(设计第 13 节),订阅管理器跨目标聚合时复用(issue 27)。 */
+    public static int stateSeverity(String state) {
         return switch (state) {
             case "error" -> 7;
             case "unconfigured" -> 6;
