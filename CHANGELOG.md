@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-28
+
+### Added
+
+- MCP Server（stdio）：`--mcp` 模式暴露 11 个工具（subscription list/get/create/update/delete/status/events/sync、registry list/notify、kong-clusters 只读），delete 带 `cleanup`/`dryRun` 入参；基于官方 MCP Java SDK，日志走 stderr、错误收容不崩进程，README 提供Claude Code 配置示例。(#24)
+- CLI：picocli 嵌同 jar + `bin/nks` 包装脚本，命令面与 REST 对等（subscription 8 命令、registry list/notify、cluster list），`--server` / `--api-key`（env `NKS_API_KEY`）指向远端实例，失败非零退出码、各级 `--help` 可用。(#24)
+
+### Changed
+
+- 解绑清理（`cleanup=true`）改为先停同步引擎再清理 Kong，消除清理期间 reconciler 对账重建对象的并发窗口；dry-run 仍零副作用。(#23 评审)
+
 ## [0.3.0] - 2026-12-27
 
 ### Added
