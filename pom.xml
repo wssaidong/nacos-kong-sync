@@ -26,6 +26,8 @@
     <mockwebserver.version>4.12.0</mockwebserver.version>
     <jacoco.version>0.8.14</jacoco.version>
     <spotless.version>3.12.0</spotless.version>
+    <picocli.version>4.7.7</picocli.version>
+    <mcp-sdk.version>2.2.1</mcp-sdk.version>
     <checkstyle-plugin.version>3.6.0</checkstyle-plugin.version>
     <checkstyle.version>14.5.0</checkstyle.version>
     <it.excludes>**/*IT.java</it.excludes>
@@ -69,6 +71,16 @@
       <groupId>cn.hutool</groupId>
       <artifactId>hutool-crypto</artifactId>
       <version>${hutool.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>info.picocli</groupId>
+      <artifactId>picocli</artifactId>
+      <version>${picocli.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>io.modelcontextprotocol.sdk</groupId>
+      <artifactId>mcp</artifactId>
+      <version>${mcp-sdk.version}</version>
     </dependency>
 
     <dependency>
