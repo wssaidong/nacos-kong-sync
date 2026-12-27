@@ -7,8 +7,10 @@ import io.github.wssaidong.nacossync.domain.Registry;
 import io.github.wssaidong.nacossync.domain.RegistryTransport;
 import io.github.wssaidong.nacossync.domain.ServiceRef;
 import io.github.wssaidong.nacossync.domain.Subscription;
+import io.github.wssaidong.nacossync.domain.SyncPolicy;
 import io.github.wssaidong.nacossync.domain.UpstreamConfig;
 import io.github.wssaidong.nacossync.domain.Vport;
+import io.github.wssaidong.nacossync.domain.WebhookEndpoint;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -56,7 +58,8 @@ class StorePersistenceTest {
                         "V5__add_target_events.sql",
                         "V6__add_registry_type.sql",
                         "V7__add_replication_rules.sql",
-                        "V8__add_target_events_cluster.sql");
+                        "V8__add_target_events_cluster.sql",
+                        "V9__add_subscription_notifications.sql");
         String mode = jdbc.queryForObject("PRAGMA journal_mode", String.class);
         assertThat(mode).isEqualToIgnoringCase("wal");
     }
@@ -221,6 +224,55 @@ class StorePersistenceTest {
         assertThat(subscriptions.findByName("sub-a")).isEmpty();
         assertThat(subscriptions.findResolved("sub-a")).isEmpty();
         assertThat(subscriptions.delete("missing")).isFalse();
+    }
+
+    @Test
+    void subscriptionNotificationsRoundTripAndLegacyDefault() {
+        Subscription subscription = new Subscription(
+                "sub-a",
+                "kong-a",
+                "nacos-a",
+                "public",
+                "DEFAULT_GROUP",
+                List.of(ServiceRef.of("demo-svc")),
+                false,
+                UpstreamConfig.EMPTY,
+                300,
+                true,
+                false,
+                SyncPolicy.DEFAULT,
+                List.of(new WebhookEndpoint("http://hook.example/ding", "dingtalk", List.of("sync_failed"))));
+        subscriptions.insert(subscription, Map.of("demo-svc", "nacos.nacos-a.public.demo-svc"));
+        Subscription loaded = subscriptions.findByName("sub-a").orElseThrow();
+        assertThat(loaded.notifications()).hasSize(1);
+        assertThat(loaded.notifications().get(0).url()).isEqualTo("http://hook.example/ding");
+        assertThat(loaded.notifications().get(0).effectiveFormat()).isEqualTo("dingtalk");
+        assertThat(loaded.notifications().get(0).events()).containsExactly("sync_failed");
+
+        subscriptions.update(
+                new Subscription(
+                        "sub-a",
+                        "kong-a",
+                        "nacos-a",
+                        "public",
+                        "DEFAULT_GROUP",
+                        List.of(ServiceRef.of("demo-svc")),
+                        false,
+                        UpstreamConfig.EMPTY,
+                        300,
+                        true,
+                        false,
+                        SyncPolicy.DEFAULT,
+                        List.of()),
+                Map.of("demo-svc", "nacos.nacos-a.public.demo-svc"));
+        assertThat(subscriptions.findByName("sub-a").orElseThrow().notifications())
+                .isEmpty();
+
+        // V9 之前的旧行:notifications 列为缺省 '[]',读取为空列表,行为不变
+        jdbc.update(
+                "INSERT INTO subscriptions(name, kong_cluster, registry, namespace, group_name, services, adopt_existing, upstream_config, empty_grace_sec, enabled, discover_all, sync_policy) VALUES ('legacy', 'kong-a', 'nacos-a', 'public', 'DEFAULT_GROUP', '[]', 0, '{}', 300, 1, 0, '{}')");
+        assertThat(subscriptions.findByName("legacy").orElseThrow().notifications())
+                .isEmpty();
     }
 
     @Test

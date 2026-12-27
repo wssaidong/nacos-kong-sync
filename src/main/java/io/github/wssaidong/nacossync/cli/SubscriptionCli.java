@@ -121,6 +121,9 @@ public class SubscriptionCli {
         @Option(names = "--sync-policy", description = "同步策略 JSON 字符串。")
         String syncPolicy;
 
+        @Option(names = "--notifications", description = "订阅级告警 webhook 配置 JSON 字符串,空数组即清除。")
+        String notifications;
+
         JsonNode body() {
             return RequestBodies.subscription()
                     .name(name)
@@ -134,6 +137,7 @@ public class SubscriptionCli {
                     .enabled(enabled)
                     .upstreamConfig(upstreamConfig)
                     .syncPolicy(syncPolicy)
+                    .notifications(notifications)
                     .build();
         }
 

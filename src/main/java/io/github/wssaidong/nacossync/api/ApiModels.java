@@ -11,6 +11,7 @@ import io.github.wssaidong.nacossync.domain.TargetOverride;
 import io.github.wssaidong.nacossync.domain.TargetTagRule;
 import io.github.wssaidong.nacossync.domain.UpstreamConfig;
 import io.github.wssaidong.nacossync.domain.Vport;
+import io.github.wssaidong.nacossync.domain.WebhookEndpoint;
 import io.github.wssaidong.nacossync.store.TargetEvent;
 import io.github.wssaidong.nacossync.sync.SubscriptionStatus;
 import java.util.LinkedHashMap;
@@ -167,6 +168,25 @@ public final class ApiModels {
         }
     }
 
+    /** 订阅级告警 webhook 条目(issue 29):url 必须为 http(s),format 缺省 generic,events 缺省订阅全部。 */
+    public record WebhookEndpointView(String url, String format, List<String> events) {
+
+        public WebhookEndpoint toDomain() {
+            try {
+                return new WebhookEndpoint(url, format, events).validated();
+            } catch (IllegalArgumentException e) {
+                throw ApiException.badRequest(e.getMessage());
+            }
+        }
+
+        public static WebhookEndpointView from(WebhookEndpoint endpoint) {
+            return new WebhookEndpointView(
+                    endpoint.url(),
+                    endpoint.format(),
+                    endpoint.events() == null || endpoint.events().isEmpty() ? null : endpoint.events());
+        }
+    }
+
     public record SubscriptionRequest(
             String name,
             String kongCluster,
@@ -178,7 +198,8 @@ public final class ApiModels {
             UpstreamConfigView upstreamConfig,
             Integer emptyGraceSec,
             Boolean enabled,
-            SyncPolicyView syncPolicy) {
+            SyncPolicyView syncPolicy,
+            List<WebhookEndpointView> notifications) {
 
         public boolean isWildcard() {
             if (services == null || services.isNull()) {
@@ -355,15 +376,22 @@ public final class ApiModels {
             boolean enabled,
             boolean discoverAll,
             SyncPolicy syncPolicy,
+            List<WebhookEndpointView> notifications,
             List<ReplicationTargetView> targets) {
 
-        /** targets 仅在订阅配置了复制规则时非空;无规则订阅保持既有响应结构不变(issue 27)。 */
+        /** targets 仅在订阅配置了复制规则时非空;notifications(issue 29)同理,未配置即省略保持既有响应结构。 */
         public static SubscriptionView from(
                 Subscription subscription, Map<String, String> resolved, List<ReplicationTargetView> targets) {
             List<ServiceRefView> services = new java.util.ArrayList<>();
             for (ServiceRef ref : subscription.services()) {
                 services.add(new ServiceRefView(ref.service(), resolved.get(ref.service())));
             }
+            List<WebhookEndpointView> notifications = subscription.notifications() == null
+                            || subscription.notifications().isEmpty()
+                    ? null
+                    : subscription.notifications().stream()
+                            .map(WebhookEndpointView::from)
+                            .toList();
             return new SubscriptionView(
                     subscription.name(),
                     subscription.kongCluster(),
@@ -377,6 +405,7 @@ public final class ApiModels {
                     subscription.enabled(),
                     subscription.discoverAll(),
                     subscription.syncPolicy(),
+                    notifications,
                     targets == null || targets.isEmpty() ? null : targets);
         }
     }

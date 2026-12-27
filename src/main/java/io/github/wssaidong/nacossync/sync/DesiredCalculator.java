@@ -5,6 +5,7 @@ import io.github.wssaidong.nacossync.domain.InstanceFilter;
 import io.github.wssaidong.nacossync.domain.Registry;
 import io.github.wssaidong.nacossync.domain.Subscription;
 import io.github.wssaidong.nacossync.domain.SyncPolicy;
+import io.github.wssaidong.nacossync.domain.Target;
 import io.github.wssaidong.nacossync.domain.TargetTagRule;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -33,6 +34,26 @@ final class DesiredCalculator {
         boolean filtered = filter != null && !filter.isEmpty();
         Scan scan = scan(raw, filtered ? filter : null, registry.vport().resolvePort(service, upstream));
         return assemble(raw, scan, policy);
+    }
+
+    /** 只读集群的待写入数(issue 29 所在引擎复用):期望与实际的目标/权重/tags 差异计数。 */
+    static int countPlannedChanges(List<DesiredTarget> desired, Map<String, Target> actual, boolean tagAware) {
+        int count = 0;
+        for (DesiredTarget wanted : desired) {
+            Target existing = actual.get(wanted.target());
+            boolean differs = existing == null
+                    || existing.weight() != wanted.weight()
+                    || (tagAware && existing != null && !existing.tags().equals(wanted.tags()));
+            if (differs) {
+                count++;
+            }
+        }
+        for (String present : actual.keySet()) {
+            if (!desired.stream().anyMatch(wanted -> wanted.target().equals(present))) {
+                count++;
+            }
+        }
+        return count;
     }
 
     private static Scan scan(List<Instance> raw, InstanceFilter filter, int vportPort) {

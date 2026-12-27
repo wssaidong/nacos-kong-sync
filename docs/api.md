@@ -147,6 +147,43 @@ Kong 集群状态示例：
 - `empty_grace_sec` 默认 `300`；`0` 表示 5 秒复查后立即摘除；`-1` 表示永不摘除只告警。
 - 返回 `201` + `SubscriptionView`，`services` 数组包含每个服务解析出的 `upstream`。
 
+#### 订阅级告警通知（issue 29）
+
+订阅可携带 `notifications` 字段（`POST`/`PUT` 均可整体替换，`PUT` 不携带即保持既有；空数组即清除），随订阅 PUT 热生效：
+
+```json
+{
+  "notifications": [
+    { "url": "https://oapi.dingtalk.com/robot/send?access_token=xxx", "format": "dingtalk" },
+    { "url": "https://hook.example/nks", "format": "generic", "events": ["sync_failed", "kong_unreachable"] }
+  ]
+}
+```
+
+- webhook 条目 = `{url, format, events?}`；`format` 取 `dingtalk|wecom|feishu|generic`（缺省 `generic`）；`events` 缺省订阅全部触发器，指定时只发所列事件。
+- 未配置订阅级 `notifications` 时回落全局默认 `nks.notifications.webhooks`（见环境变量表）；配置了即完全以订阅级为准（订阅级优先）。
+- 触发器六类：`sync_failed`（连续失败 ≥3 次，恢复发 `sync_recovered`）、`all_instances_cleared`、`drain_timeout`、`drift_unreconciled`、`engine_stopped`（非用户操作停机）、`kong_unreachable`。
+- 投递尽力而为、绝不反压同步：内存有界队列（默认 1024，满则丢最旧并计数），单线程消费，失败按 1s/5s/25s 退避重试 3 次，仍失败记日志与计数。
+- 节流：事件按 `(event, subscription[, service])` 在静默窗口内去重（默认 300s，可配），窗口内风暴只发首条。
+- CLI/MCP：`nks subscription create/update --notifications '<JSON>'`、MCP `subscription_create/update` 的 `notifications` 参数，与 REST 语义一致。
+
+`generic` 格式出站 payload 示例（`occurred_at` 为 RFC-3339，`service` 在无服务维度事件时省略）：
+
+```json
+{
+  "event": "sync_failed",
+  "subscription": "sub-a",
+  "cluster": "kong-a",
+  "service": "demo-svc",
+  "severity": "warning",
+  "message": "订阅 [sub-a] 服务 [demo-svc] 在 Kong 集群 [kong-a] 连续 3 次对账失败: connect refused",
+  "occurred_at": "2026-12-28T08:00:00Z",
+  "data": { "consecutive_failures": 3, "error": "connect refused" }
+}
+```
+
+三家卡片适配器（同样信息换壳）：钉钉 `{"msgtype":"markdown","markdown":{...}}`、企微 `{"msgtype":"markdown","markdown":{"content":...}}`、飞书 `{"msg_type":"interactive","card":{...}}`（severity 决定卡片颜色：critical 红 / warning 橙 / info 绿）。
+
 ### 其它接口
 
 | 方法 | 路径 | 说明 |

@@ -143,6 +143,22 @@ All compose accounts, passwords, and tokens are one-off local placeholders — d
 | `NKS_LOG_FORMAT` | `ecs` | Structured log format: `ecs` / `logstash` / `gelf` |
 | `NKS_LIST_TTL_SEC` | `60` | Reserved list-cache TTL setting |
 | `NKS_MAX_TARGET_EVENTS` | `10000` | Per-subscription target change event retention limit |
+| `NKS_NOTIFICATIONS_QUEUE_CAPACITY` | `1024` | Alert webhook bounded queue capacity; full queue drops the oldest event (issue #29) |
+| `NKS_NOTIFICATIONS_TIMEOUT_SEC` | `5` | Per-webhook HTTP delivery timeout |
+| `NKS_NOTIFICATIONS_SILENT_WINDOW_SEC` | `300` | Dedup silent window per `(event, subscription[, service])` |
+| `NKS_NOTIFICATIONS_WEBHOOKS_0_URL` / `_0_FORMAT` / `_0_EVENTS_0` | empty | Global fallback webhook list (`format`: `dingtalk|wecom|feishu|generic`, default `generic`; `events` defaults to all) |
+
+### Alert Notifications (issue #29)
+
+Subscriptions can carry a `notifications` field (subscription-level wins; PUT applies hot):
+
+```bash
+curl -sS -X PUT http://127.0.0.1:8080/api/v1/subscriptions/demo \
+  -H 'X-API-Key: dev-key' -H 'Content-Type: application/json' \
+  -d '{"services":["demo-svc"],"notifications":[{"url":"https://oapi.dingtalk.com/robot/send?access_token=xxx","format":"dingtalk"}]}'
+```
+
+Triggers: `sync_failed` (≥3 consecutive failures; `sync_recovered` on recovery), `all_instances_cleared`, `drain_timeout`, `drift_unreconciled`, `engine_stopped`, `kong_unreachable`. Delivery is best-effort and never back-pressures sync: bounded queue (drop-oldest when full), single consumer, 3 attempts with 1s/5s/25s backoff, `(event, subscription[, service])` dedup within the silent window. Formats: `generic` raw JSON (unified payload, Alertmanager-compatible) plus DingTalk/WeCom/Feishu card adapters. See `docs/api.md` for the payload schema and examples.
 
 ### First Use
 

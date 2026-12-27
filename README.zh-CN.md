@@ -141,6 +141,22 @@ docker compose -f compose/docker-compose.yml --profile app up -d --build
 | `NKS_LOG_FORMAT` | `ecs` | 结构化日志格式：`ecs` / `logstash` / `gelf` |
 | `NKS_LIST_TTL_SEC` | `60` | 预留的列表缓存 TTL 配置 |
 | `NKS_MAX_TARGET_EVENTS` | `10000` | 单订阅 target 变更事件保留上限 |
+| `NKS_NOTIFICATIONS_QUEUE_CAPACITY` | `1024` | 告警 webhook 有界队列容量；满则丢最旧并计数 (issue #29) |
+| `NKS_NOTIFICATIONS_TIMEOUT_SEC` | `5` | 单个 webhook 出站投递超时 |
+| `NKS_NOTIFICATIONS_SILENT_WINDOW_SEC` | `300` | 静默窗口：按 `(event, subscription[, service])` 去重 |
+| `NKS_NOTIFICATIONS_WEBHOOKS_0_URL` / `_0_FORMAT` / `_0_EVENTS_0` | 空 | 全局兜底 webhook 列表（`format`: `dingtalk|wecom|feishu|generic`，缺省 `generic`；`events` 缺省订阅全部触发器） |
+
+### 告警通知 (issue #29)
+
+订阅可携带 `notifications` 字段（订阅级优先于全局兜底；随订阅 PUT 热生效）：
+
+```bash
+curl -sS -X PUT http://127.0.0.1:8080/api/v1/subscriptions/demo \
+  -H 'X-API-Key: dev-key' -H 'Content-Type: application/json' \
+  -d '{"services":["demo-svc"],"notifications":[{"url":"https://oapi.dingtalk.com/robot/send?access_token=xxx","format":"dingtalk"}]}'
+```
+
+触发器：`sync_failed`（连续失败 ≥3 次，恢复发 `sync_recovered`）、`all_instances_cleared`、`drain_timeout`、`drift_unreconciled`、`engine_stopped`、`kong_unreachable`。投递尽力而为、绝不反压同步：内存有界队列（满丢最旧）、单线程消费、失败按 1s/5s/25s 退避重试 3 次、静默窗口内按 `(event, subscription[, service])` 去重。格式：`generic` 统一结构 raw JSON（天然兼容 Alertmanager）+ 钉钉/企微/飞书卡片适配器。payload 结构与示例见 `docs/api.md`。
 
 ### 第一次使用
 

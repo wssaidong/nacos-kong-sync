@@ -9,9 +9,11 @@ import io.github.wssaidong.nacossync.domain.Target;
 import io.github.wssaidong.nacossync.kong.KongAuthException;
 import io.github.wssaidong.nacossync.kong.KongConflictException;
 import io.github.wssaidong.nacossync.kong.KongCredentialsMissingException;
+import io.github.wssaidong.nacossync.kong.KongException;
 import io.github.wssaidong.nacossync.kong.KongNotFoundException;
 import io.github.wssaidong.nacossync.metrics.SyncMetrics;
 import io.github.wssaidong.nacossync.naming.UpstreamNaming;
+import io.github.wssaidong.nacossync.notify.AlertNotifier;
 import io.github.wssaidong.nacossync.registry.NacosCredentialsMissingException;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -51,6 +53,7 @@ public class SyncEngine implements AutoCloseable {
     private final KongGateway gateway;
     private final SyncMetrics metrics;
     private final LongSupplier nanoClock;
+    private final EngineAlerts alerts;
     private final ScheduledExecutorService scheduler;
     private final ExecutorService workers;
     private final Map<String, ServiceRuntime> runtimes = new ConcurrentHashMap<>();
@@ -69,7 +72,8 @@ public class SyncEngine implements AutoCloseable {
             InstanceSource source,
             KongGateway gateway,
             SyncMetrics metrics,
-            LongSupplier nanoClock) {
+            LongSupplier nanoClock,
+            AlertNotifier notifier) {
         this.subscription = subscription;
         this.registry = registry;
         this.cluster = cluster;
@@ -78,6 +82,7 @@ public class SyncEngine implements AutoCloseable {
         this.gateway = gateway;
         this.metrics = metrics;
         this.nanoClock = nanoClock;
+        this.alerts = new EngineAlerts(notifier, subscription, cluster);
         this.scheduler = Executors.newSingleThreadScheduledExecutor(
                 runnable -> daemonThread(runnable, "nks-sched-" + subscription.name()));
         this.workers = Executors.newVirtualThreadPerTaskExecutor();
@@ -283,6 +288,11 @@ public class SyncEngine implements AutoCloseable {
         return names;
     }
 
+    /** 非用户操作停机(issue 29):进程退出时由管理器在 close 之前调用,发完再关。 */
+    public void alertEngineStopped() {
+        alerts.engineStopped();
+    }
+
     private ScheduledFuture<?> scheduleReconcile(String service, long delayMs) {
         return scheduler.schedule(() -> submitReconcile(service), Math.max(0, delayMs), TimeUnit.MILLISECONDS);
     }
@@ -342,9 +352,11 @@ public class SyncEngine implements AutoCloseable {
         runtime.emptyFirstSeen = -1;
         runtime.emptyConfirmed = -1;
         runtime.drained = false;
+        runtime.desiredSeen = true;
+        runtime.clearedNotified = false;
         if (cluster.readonly()) {
             Map<String, Target> actual = gateway.listTargets(runtime.upstream);
-            int pendingWrites = countPlannedChanges(desired.targets(), actual, tagAware());
+            int pendingWrites = DesiredCalculator.countPlannedChanges(desired.targets(), actual, tagAware());
             runtime.pendingWrites = pendingWrites;
             markSynced(runtime, desired, actual, pendingWrites == 0 ? ServiceState.SYNCED : ServiceState.PENDING);
             runtime.reason = pendingWrites == 0 ? null : "readonly";
@@ -357,6 +369,9 @@ public class SyncEngine implements AutoCloseable {
         markSynced(runtime, desired, actual, ServiceState.SYNCED);
         if (wrote) {
             runtime.consecutiveWrites++;
+            if (runtime.consecutiveWrites == EngineAlerts.DRIFT_ROUNDS_THRESHOLD) {
+                alerts.driftUnreconciled(runtime.service, runtime.upstream, runtime.consecutiveWrites);
+            }
             if (runtime.consecutiveWrites >= 5) {
                 LOGGER.warn(
                         "drift detected: [{}] wrote Kong for [{}] {} rounds in a row",
@@ -390,6 +405,7 @@ public class SyncEngine implements AutoCloseable {
 
     private void markSynced(
             ServiceRuntime runtime, DesiredCalculator.Desired desired, Map<String, Target> actual, ServiceState state) {
+        maybeRecovered(runtime);
         runtime.state = state;
         if (state == ServiceState.SYNCED) {
             runtime.reason = null;
@@ -402,13 +418,26 @@ public class SyncEngine implements AutoCloseable {
         metrics.recordLastSuccess(subscription.name(), registry.name(), runtime.lastSuccessAt.getEpochSecond());
     }
 
+    /** 恢复通知(issue 29):此前连续失败已触发 sync_failed,任一成功路径补发 sync_recovered。 */
+    private void maybeRecovered(ServiceRuntime runtime) {
+        if (runtime.consecutiveFailures >= EngineAlerts.SYNC_FAILED_THRESHOLD) {
+            alerts.recovered(runtime.service, runtime.consecutiveFailures);
+        }
+        runtime.consecutiveFailures = 0;
+    }
+
     private void handleEmpty(ServiceRuntime runtime, String reason, long now) {
+        if (runtime.desiredSeen && !runtime.clearedNotified) {
+            runtime.clearedNotified = true;
+            alerts.instancesCleared(runtime.service, runtime.upstream);
+        }
         runtime.desired = List.of();
         Map<String, Target> actual = gateway.listTargets(runtime.upstream);
         runtime.actual = toActual(actual);
         runtime.lastReconcileAt = Instant.now();
         runtime.error = null;
         runtime.backoffAttempt = 0;
+        maybeRecovered(runtime);
         if (runtime.drainStartedAt >= 0) {
             checkDrainElapsed(runtime, actual, reason, now);
             return;
@@ -501,6 +530,8 @@ public class SyncEngine implements AutoCloseable {
             touchSuccess(runtime);
             return;
         }
+        alerts.drainTimeout(
+                runtime.service, runtime.upstream, subscription.syncPolicy().effectiveDrainSec());
         TargetDrain.removeNow(runtime.upstream, gateway, actual);
         runtime.actual = List.of();
         runtime.drained = true;
@@ -617,6 +648,13 @@ public class SyncEngine implements AutoCloseable {
     private void handleFailure(ServiceRuntime runtime, long now, RuntimeException error) {
         runtime.lastReconcileAt = Instant.now();
         runtime.error = sanitize(error);
+        if (error instanceof KongException) {
+            alerts.kongUnreachable(runtime.service, runtime.error);
+        }
+        runtime.consecutiveFailures++;
+        if (runtime.consecutiveFailures >= EngineAlerts.SYNC_FAILED_THRESHOLD) {
+            alerts.syncFailed(runtime.service, runtime.consecutiveFailures, runtime.error);
+        }
         if (error instanceof NacosCredentialsMissingException || error instanceof KongCredentialsMissingException) {
             runtime.state = ServiceState.UNCONFIGURED;
             scheduleRetry(runtime.service, 30_000);
@@ -633,6 +671,7 @@ public class SyncEngine implements AutoCloseable {
     }
 
     private void touchSuccess(ServiceRuntime runtime) {
+        maybeRecovered(runtime);
         runtime.lastSuccessAt = runtime.lastReconcileAt;
         runtime.error = null;
         runtime.backoffAttempt = 0;
@@ -689,25 +728,6 @@ public class SyncEngine implements AutoCloseable {
             case "synced" -> 1;
             default -> 0;
         };
-    }
-
-    private static int countPlannedChanges(List<DesiredTarget> desired, Map<String, Target> actual, boolean tagAware) {
-        int count = 0;
-        for (DesiredTarget wanted : desired) {
-            Target existing = actual.get(wanted.target());
-            boolean differs = existing == null
-                    || existing.weight() != wanted.weight()
-                    || (tagAware && existing != null && !existing.tags().equals(wanted.tags()));
-            if (differs) {
-                count++;
-            }
-        }
-        for (String present : actual.keySet()) {
-            if (!desired.stream().anyMatch(wanted -> wanted.target().equals(present))) {
-                count++;
-            }
-        }
-        return count;
     }
 
     private List<ActualTarget> toActual(Map<String, Target> actual) {

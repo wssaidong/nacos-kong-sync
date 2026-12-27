@@ -229,7 +229,8 @@ public final class NksMcpTools {
                 entry("empty_grace_sec", intg("空列表宽限期(秒)")),
                 entry("enabled", bool("是否启用(默认 true)")),
                 entry("upstream_config", str("upstream 配置 JSON 字符串")),
-                entry("sync_policy", str("同步策略 JSON 字符串")));
+                entry("sync_policy", str("同步策略 JSON 字符串")),
+                entry("notifications", str("订阅级告警 webhook 配置 JSON 字符串,空数组即清除")));
     }
 
     private static JsonNode writeBody(Map<String, Object> args) {
@@ -245,6 +246,7 @@ public final class NksMcpTools {
                 .enabled(boolOrNull(args, "enabled"))
                 .upstreamConfig(arg(args, "upstream_config"))
                 .syncPolicy(arg(args, "sync_policy"))
+                .notifications(arg(args, "notifications"))
                 .build();
     }
 

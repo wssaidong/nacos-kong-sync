@@ -101,6 +101,7 @@ public final class RequestBodies {
         private Boolean enabled;
         private String upstreamConfig;
         private String syncPolicy;
+        private String notifications;
 
         public SubscriptionBodyBuilder name(String value) {
             this.name = value;
@@ -157,6 +158,11 @@ public final class RequestBodies {
             return this;
         }
 
+        public SubscriptionBodyBuilder notifications(String value) {
+            this.notifications = value;
+            return this;
+        }
+
         public JsonNode build() {
             ObjectNode body = FACTORY.objectNode();
             putIfNotNull(body, "name", name);
@@ -172,6 +178,7 @@ public final class RequestBodies {
             putIfNotNull(body, "enabled", enabled);
             putJsonIfPresent(body, "upstream_config", upstreamConfig);
             putJsonIfPresent(body, "sync_policy", syncPolicy);
+            putJsonIfPresent(body, "notifications", notifications);
             return body;
         }
 

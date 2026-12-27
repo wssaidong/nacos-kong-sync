@@ -6,6 +6,7 @@ import io.github.wssaidong.nacossync.domain.ReplicationRule;
 import io.github.wssaidong.nacossync.domain.Subscription;
 import io.github.wssaidong.nacossync.domain.SyncPolicy;
 import io.github.wssaidong.nacossync.naming.ServiceUpstreams;
+import io.github.wssaidong.nacossync.notify.AlertNotifier;
 import io.github.wssaidong.nacossync.store.KongClusterRepository;
 import io.github.wssaidong.nacossync.store.RegistryRepository;
 import io.github.wssaidong.nacossync.store.ReplicationRuleRepository;
@@ -48,6 +49,7 @@ public class SubscriptionManager {
     private final KongClusterRepository kongClusters;
     private final ReplicationRuleRepository replicationRules;
     private final SyncEngineFactory engineFactory;
+    private final AlertNotifier notifier;
     private final Map<EngineKey, SyncEngine> engines = new ConcurrentHashMap<>();
 
     public SubscriptionManager(
@@ -55,12 +57,14 @@ public class SubscriptionManager {
             RegistryRepository registries,
             KongClusterRepository kongClusters,
             ReplicationRuleRepository replicationRules,
-            SyncEngineFactory engineFactory) {
+            SyncEngineFactory engineFactory,
+            AlertNotifier notifier) {
         this.subscriptions = subscriptions;
         this.registries = registries;
         this.kongClusters = kongClusters;
         this.replicationRules = replicationRules;
         this.engineFactory = engineFactory;
+        this.notifier = notifier;
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -174,6 +178,11 @@ public class SubscriptionManager {
     @PreDestroy
     public synchronized void closeAll() {
         for (EngineKey key : new ArrayList<>(engines.keySet())) {
+            SyncEngine engine = engines.get(key);
+            // 非用户操作停机(issue 29):进程退出先发 engine_stopped 再关引擎,投递尽力而为
+            if (engine != null) {
+                engine.alertEngineStopped();
+            }
             stopOne(key);
         }
     }

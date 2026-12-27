@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- 告警通知 webhook（issue #29）：六类触发器（`sync_failed` 连续失败 ≥3 次、恢复发 `sync_recovered`、`all_instances_cleared`、`drain_timeout`、`drift_unreconciled`、`engine_stopped` 非用户操作停机、`kong_unreachable`），出站格式 `generic` 统一 payload + 钉钉/企微/飞书卡片适配器，仅用 JDK HttpClient 不引新依赖；独立 Notifier + 内存有界队列（默认 1024，满丢最旧并计数）单线程消费，失败按 1s/5s/25s 退避重试 3 次，事件按 `(event, subscription[, service])` 在静默窗口（默认 300s，可配）内去重，通知尽力而为绝不反压同步。配置为全局 `nks.notifications.*`/环境变量 + 订阅级 `notifications` 字段（随订阅 PUT 热生效，订阅级优先）；CLI `--notifications` 与 MCP `notifications` 参数随订阅读写。
+
+### Compatibility
+
+- 订阅未配置 `notifications` 字段时行为、配置、响应结构完全不变：订阅列表/详情响应不含 `notifications` 键、不配置时回落全局（无全局配置则不投递）、SQLite 新列缺省 `'[]'` 旧行读取为空。
+
 ## [0.5.0] - 2026-12-28
 
 ### Added
