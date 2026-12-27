@@ -2,8 +2,8 @@ apiVersion: v2
 name: nacos-kong-sync
 description: Sync Nacos service instances into Kong Upstreams and Targets, with a web console and consistency observability.
 type: application
-version: 0.4.0
-appVersion: "0.4.0"
+version: 0.5.0
+appVersion: "0.5.0"
 kubeVersion: ">=1.24.0-0"
 home: https://github.com/wssaidong/nacos-kong-sync
 sources:

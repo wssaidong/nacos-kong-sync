@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-28
+
+### Added
+
+- 多 Kong 集群容灾复制：订阅可添加复制规则向其他 Kong 集群扇出同步（`GET/POST /api/v1/subscriptions/{name}/targets`、`PUT/DELETE .../targets/{cluster}`，CLI/MCP `subscription_targets_*` 透传）；规则可按集群覆盖 sync_policy（如灾站降权），单目标失败独立退避不阻塞其他集群，status 按 cluster 聚合、events 带 cluster 维度，cleanup 遍历所有目标 (#27)
+- README 新增界面预览：真实运行截图（控制台订阅列表 / 详情 / 摘流时刻 + CLI），附 compose demo 环境说明 (#36)
+
+### Compatibility
+
+- 无复制规则的订阅行为、配置、API 响应结构完全不变（专项测试断言字节级兼容）；对账引擎零改动，扇出在管理器层完成
+
 ## [0.4.0] - 2026-12-28
 
 ### Added
