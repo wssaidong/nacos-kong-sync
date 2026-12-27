@@ -1,6 +1,7 @@
 package io.github.wssaidong.nacossync.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doAnswer;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -12,6 +13,7 @@ import io.github.wssaidong.nacossync.api.TestBackends.FakeKong;
 import io.github.wssaidong.nacossync.api.TestBackends.FakeNacos;
 import io.github.wssaidong.nacossync.domain.Instance;
 import io.github.wssaidong.nacossync.json.JsonCodec;
+import io.github.wssaidong.nacossync.manager.SubscriptionManager;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
@@ -25,6 +27,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
@@ -49,6 +52,9 @@ class AdminApiWebTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @MockitoSpyBean
+    private SubscriptionManager subscriptionManager;
 
     private FakeKong kong;
     private FakeNacos nacos;
@@ -695,6 +701,14 @@ class AdminApiWebTest {
         createKong("kong-a");
         createRegistry("nacos-a");
         seedCleanupFixture("sub-a");
+        doAnswer(invocation -> {
+                    assertThat(kong.operations())
+                            .as("engine stop must precede Kong cleanup")
+                            .isEmpty();
+                    return invocation.callRealMethod();
+                })
+                .when(subscriptionManager)
+                .remove("sub-a");
 
         mockMvc.perform(delete("/api/v1/subscriptions/sub-a?cleanup=true").header(KEY_HEADER, KEY))
                 .andExpect(status().isOk())

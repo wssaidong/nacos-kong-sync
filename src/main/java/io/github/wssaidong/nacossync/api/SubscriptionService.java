@@ -134,8 +134,9 @@ public class SubscriptionService {
 
     /**
      * 解绑并可选清理 Kong 侧已同步对象(issue 22,方案 C):
-     * cleanup=true 走 ownership 校验 + dry-run + 引用检查三道防护,先删 Targets 再删 Upstream;
-     * dryRun=true 只返回将删清单不执行;清理成功才删除本地绑定,失败可重试。
+     * cleanup=true 先停同步引擎(消除清理期间 reconciler 对账重建对象的并发窗口),
+     * 再走 ownership 校验 + dry-run + 引用检查三道防护清 Kong,先删 Targets 再删 Upstream;
+     * dryRun=true 只返回将删清单不执行、也不停引擎;清理成功才删除本地绑定,失败可重试。
      */
     public SubscriptionCleanupView deleteWithCleanup(String name, boolean cleanup, boolean dryRun) {
         if (!cleanup) {
@@ -147,10 +148,12 @@ public class SubscriptionService {
                 .findByName(subscription.kongCluster())
                 .orElseThrow(
                         () -> ApiException.notFound("Kong cluster [" + subscription.kongCluster() + "] not found"));
+        if (!dryRun) {
+            manager.remove(name);
+        }
         SubscriptionCleanupView report = cleanupUpstreams(subscription, cluster, dryRun);
         if (!dryRun) {
             subscriptions.delete(name);
-            manager.remove(name);
             audit.log("delete_subscription", name, "ok");
             audit.log("cleanup_upstreams", name, "ok");
         }
