@@ -1,15 +1,21 @@
 package io.github.wssaidong.nacossync.api;
 
+import io.github.wssaidong.nacossync.api.ApiModels.CleanupSkippedView;
+import io.github.wssaidong.nacossync.api.ApiModels.CleanupUpstreamView;
+import io.github.wssaidong.nacossync.api.ApiModels.CleanupWarningView;
+import io.github.wssaidong.nacossync.api.ApiModels.SubscriptionCleanupView;
 import io.github.wssaidong.nacossync.api.ApiModels.SubscriptionRequest;
 import io.github.wssaidong.nacossync.api.ApiModels.SubscriptionView;
 import io.github.wssaidong.nacossync.api.ApiModels.SyncRequest;
 import io.github.wssaidong.nacossync.api.ApiModels.TargetEventView;
 import io.github.wssaidong.nacossync.api.ApiModels.TriggeredView;
 import io.github.wssaidong.nacossync.domain.KongCluster;
+import io.github.wssaidong.nacossync.domain.KongServiceInfo;
 import io.github.wssaidong.nacossync.domain.Registry;
 import io.github.wssaidong.nacossync.domain.ServiceRef;
 import io.github.wssaidong.nacossync.domain.Subscription;
 import io.github.wssaidong.nacossync.domain.SyncPolicy;
+import io.github.wssaidong.nacossync.domain.Target;
 import io.github.wssaidong.nacossync.domain.UpstreamConfig;
 import io.github.wssaidong.nacossync.domain.UpstreamInfo;
 import io.github.wssaidong.nacossync.kong.KongAdminClient;
@@ -17,6 +23,7 @@ import io.github.wssaidong.nacossync.kong.KongException;
 import io.github.wssaidong.nacossync.manager.SubscriptionManager;
 import io.github.wssaidong.nacossync.naming.NameValidationException;
 import io.github.wssaidong.nacossync.naming.ServiceUpstreams;
+import io.github.wssaidong.nacossync.naming.UpstreamNaming;
 import io.github.wssaidong.nacossync.secrets.SecretLookup;
 import io.github.wssaidong.nacossync.store.KongClusterRepository;
 import io.github.wssaidong.nacossync.store.RegistryRepository;
@@ -123,6 +130,93 @@ public class SubscriptionService {
         subscriptions.delete(name);
         manager.remove(name);
         audit.log("delete_subscription", name, "ok");
+    }
+
+    /**
+     * 解绑并可选清理 Kong 侧已同步对象(issue 22,方案 C):
+     * cleanup=true 走 ownership 校验 + dry-run + 引用检查三道防护,先删 Targets 再删 Upstream;
+     * dryRun=true 只返回将删清单不执行;清理成功才删除本地绑定,失败可重试。
+     */
+    public SubscriptionCleanupView deleteWithCleanup(String name, boolean cleanup, boolean dryRun) {
+        if (!cleanup) {
+            delete(name);
+            return null;
+        }
+        Subscription subscription = find(name);
+        KongCluster cluster = kongClusters
+                .findByName(subscription.kongCluster())
+                .orElseThrow(
+                        () -> ApiException.notFound("Kong cluster [" + subscription.kongCluster() + "] not found"));
+        SubscriptionCleanupView report = cleanupUpstreams(subscription, cluster, dryRun);
+        if (!dryRun) {
+            subscriptions.delete(name);
+            manager.remove(name);
+            audit.log("delete_subscription", name, "ok");
+            audit.log("cleanup_upstreams", name, "ok");
+        }
+        return report;
+    }
+
+    private SubscriptionCleanupView cleanupUpstreams(Subscription subscription, KongCluster cluster, boolean dryRun) {
+        KongAdminClient client = new KongAdminClient(cluster, secrets);
+        List<UpstreamInfo> candidates;
+        List<KongServiceInfo> services;
+        try {
+            candidates = client.listUpstreamsByTag("nacos-sync:" + subscription.name());
+            services = client.listServices();
+        } catch (KongException e) {
+            throw ApiException.unprocessable("cannot inspect Kong cluster for cleanup: " + e.getMessage());
+        }
+        List<CleanupUpstreamView> deleted = new ArrayList<>();
+        List<CleanupSkippedView> skipped = new ArrayList<>();
+        List<CleanupWarningView> warnings = new ArrayList<>();
+        for (UpstreamInfo candidate : candidates) {
+            String upstream = candidate.name();
+            if (!UpstreamNaming.isToolOwned(upstream)) {
+                warnings.add(new CleanupWarningView(
+                        upstream, "not managed by nacos-sync naming convention (nacos.*)"));
+                continue;
+            }
+            List<String> referencedBy = services.stream()
+                    .filter(service -> upstream.equals(service.host()))
+                    .map(KongServiceInfo::name)
+                    .toList();
+            if (!referencedBy.isEmpty()) {
+                skipped.add(new CleanupSkippedView(upstream, "referenced by Kong service", referencedBy));
+                continue;
+            }
+            List<String> targets = drainTargets(client, upstream, dryRun);
+            deleted.add(new CleanupUpstreamView(upstream, targets));
+        }
+        return new SubscriptionCleanupView(subscription.name(), dryRun, deleted, skipped, warnings);
+    }
+
+    private List<String> drainTargets(KongAdminClient client, String upstream, boolean dryRun) {
+        Map<String, Target> targets;
+        try {
+            targets = client.listTargets(upstream);
+        } catch (KongException e) {
+            throw ApiException.unprocessable("cannot list targets of upstream [" + upstream + "]: " + e.getMessage());
+        }
+        List<String> addresses = new ArrayList<>(targets.keySet());
+        if (dryRun) {
+            return addresses;
+        }
+        for (Target target : targets.values()) {
+            try {
+                client.removeTarget(upstream, target.id());
+            } catch (KongException e) {
+                throw ApiException.unprocessable(
+                        "cannot delete target [" + target.target() + "] of upstream [" + upstream + "]: "
+                                + e.getMessage());
+            }
+        }
+        try {
+            client.deleteUpstream(upstream);
+        } catch (KongException e) {
+            throw ApiException.unprocessable("cannot delete upstream [" + upstream + "]: " + e.getMessage());
+        }
+        return addresses;
     }
 
     public SubscriptionStatus status(String name) {

@@ -28,6 +28,8 @@ final class TestBackends {
         private final MockWebServer server = new MockWebServer();
         private final Map<String, List<String>> upstreamTags = new ConcurrentHashMap<>();
         private final Map<String, Map<String, TargetEntry>> targets = new ConcurrentHashMap<>();
+        private final Map<String, String> serviceHosts = new ConcurrentHashMap<>();
+        private final List<String> operations = new CopyOnWriteArrayList<>();
         private final AtomicInteger sequence = new AtomicInteger();
         private volatile String version = "3.9.2";
         private volatile boolean failRoot;
@@ -68,8 +70,20 @@ final class TestBackends {
             upstreamTags.put(name, new CopyOnWriteArrayList<>(tags));
         }
 
+        void addService(String name, String host) {
+            serviceHosts.put(name, host);
+        }
+
+        boolean hasUpstream(String name) {
+            return upstreamTags.containsKey(name);
+        }
+
         List<String> tagsOf(String name) {
             return upstreamTags.getOrDefault(name, List.of());
+        }
+
+        List<String> operations() {
+            return List.copyOf(operations);
         }
 
         void addTargetDirect(String upstream, String target, int weight) {
@@ -90,6 +104,7 @@ final class TestBackends {
             String rawPath = request.getPath();
             int query = rawPath.indexOf('?');
             String path = query < 0 ? rawPath : rawPath.substring(0, query);
+            String queryString = query < 0 ? "" : rawPath.substring(query + 1);
             path = stripWorkspace(path);
             try {
                 if (path.equals("/") && method.equals("GET")) {
@@ -108,6 +123,16 @@ final class TestBackends {
                     upstreamTags.put(name, new CopyOnWriteArrayList<>(tags));
                     return json(201, Map.of("id", "u-" + name, "name", name, "tags", tags));
                 }
+                if (path.equals("/upstreams") && method.equals("GET")) {
+                    return listUpstreams(queryString);
+                }
+                if (path.equals("/services") && method.equals("GET")) {
+                    List<Map<String, Object>> data = new ArrayList<>();
+                    for (Map.Entry<String, String> entry : serviceHosts.entrySet()) {
+                        data.add(Map.of("id", "s-" + entry.getKey(), "name", entry.getKey(), "host", entry.getValue()));
+                    }
+                    return json(200, Map.of("data", data));
+                }
                 if (path.startsWith("/upstreams/")) {
                     return handleUpstream(method, path, request);
                 }
@@ -115,6 +140,22 @@ final class TestBackends {
             } catch (RuntimeException e) {
                 return new MockResponse().setResponseCode(500).setBody(e.getMessage());
             }
+        }
+
+        private MockResponse listUpstreams(String queryString) {
+            String tagsParam = null;
+            for (String pair : queryString.split("&")) {
+                if (pair.startsWith("tags=")) {
+                    tagsParam = java.net.URLDecoder.decode(pair.substring(5), java.nio.charset.StandardCharsets.UTF_8);
+                }
+            }
+            List<Map<String, Object>> data = new ArrayList<>();
+            for (Map.Entry<String, List<String>> entry : upstreamTags.entrySet()) {
+                if (tagsParam == null || entry.getValue().contains(tagsParam)) {
+                    data.add(Map.of("id", "u-" + entry.getKey(), "name", entry.getKey(), "tags", entry.getValue()));
+                }
+            }
+            return json(200, Map.of("data", data));
         }
 
         private String stripWorkspace(String path) {
@@ -157,6 +198,15 @@ final class TestBackends {
                 upstreamTags.put(upstream, new CopyOnWriteArrayList<>(tags));
                 return json(200, upstreamMap(upstream));
             }
+            if (method.equals("DELETE")) {
+                if (!upstreamTags.containsKey(upstream)) {
+                    return new MockResponse().setResponseCode(404);
+                }
+                upstreamTags.remove(upstream);
+                targets.remove(upstream);
+                operations.add("delete-upstream:" + upstream);
+                return new MockResponse().setResponseCode(204);
+            }
             return new MockResponse().setResponseCode(405);
         }
 
@@ -198,9 +248,11 @@ final class TestBackends {
             }
             if (id != null && method.equals("DELETE")) {
                 TargetEntry removed = entries.remove(id);
-                return removed == null
-                        ? new MockResponse().setResponseCode(404)
-                        : new MockResponse().setResponseCode(204);
+                if (removed == null) {
+                    return new MockResponse().setResponseCode(404);
+                }
+                operations.add("delete-target:" + upstream + "/" + removed.target());
+                return new MockResponse().setResponseCode(204);
             }
             return new MockResponse().setResponseCode(405);
         }

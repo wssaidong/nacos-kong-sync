@@ -641,6 +641,111 @@ class AdminApiWebTest {
                 .andExpect(status().isBadRequest());
     }
 
+    @Test
+    void deleteWithoutCleanupKeepsKongObjects() throws Exception {
+        createKong("kong-a");
+        createRegistry("nacos-a");
+        nacos.setInstances(new Instance("10.0.0.1", 8001, 2.0, true, true));
+        postJson("/api/v1/subscriptions", subscription("sub-a", List.of("demo-svc")))
+                .andExpect(status().isCreated());
+        postJson("/api/v1/subscriptions/sub-a/sync", Map.of("services", List.of("demo-svc")))
+                .andExpect(status().isOk());
+        awaitSynced("sub-a");
+        String upstream = "nacos.nacos-a.public.demo-svc";
+
+        mockMvc.perform(delete("/api/v1/subscriptions/sub-a").header(KEY_HEADER, KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").doesNotExist())
+                .andExpect(jsonPath("$.success").value(true));
+
+        assertThat(kong.hasUpstream(upstream)).isTrue();
+        assertThat(kong.targetsOf(upstream)).isNotEmpty();
+        mockMvc.perform(get("/api/v1/subscriptions/sub-a").header(KEY_HEADER, KEY))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void cleanupDryRunListsPlanWithoutExecuting() throws Exception {
+        createKong("kong-a");
+        createRegistry("nacos-a");
+        seedCleanupFixture("sub-a");
+
+        mockMvc.perform(delete("/api/v1/subscriptions/sub-a?cleanup=true&dryRun=true")
+                        .header(KEY_HEADER, KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.subscription").value("sub-a"))
+                .andExpect(jsonPath("$.data.dry_run").value(true))
+                .andExpect(jsonPath("$.data.deleted[0].upstream").value("nacos.nacos-a.public.demo-svc"))
+                .andExpect(jsonPath("$.data.deleted[0].targets[0]").value("10.0.0.1:8001"))
+                .andExpect(jsonPath("$.data.skipped[0].upstream").value("nacos.nacos-a.public.user-svc"))
+                .andExpect(jsonPath("$.data.skipped[0].referenced_by[0]").value("web-svc"))
+                .andExpect(jsonPath("$.data.warnings[0].upstream").value("existing.upstream"));
+
+        assertThat(kong.hasUpstream("nacos.nacos-a.public.demo-svc")).isTrue();
+        assertThat(kong.targetsOf("nacos.nacos-a.public.demo-svc")).isNotEmpty();
+        assertThat(kong.hasUpstream("nacos.nacos-a.public.user-svc")).isTrue();
+        assertThat(kong.hasUpstream("existing.upstream")).isTrue();
+        mockMvc.perform(get("/api/v1/subscriptions/sub-a").header(KEY_HEADER, KEY))
+                .andExpect(status().isOk());
+        assertThat(kong.operations()).isEmpty();
+    }
+
+    @Test
+    void cleanupExecutesWithMixedOutcomeAndOrder() throws Exception {
+        createKong("kong-a");
+        createRegistry("nacos-a");
+        seedCleanupFixture("sub-a");
+
+        mockMvc.perform(delete("/api/v1/subscriptions/sub-a?cleanup=true").header(KEY_HEADER, KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.dry_run").value(false))
+                .andExpect(jsonPath("$.data.deleted[0].upstream").value("nacos.nacos-a.public.demo-svc"))
+                .andExpect(jsonPath("$.data.deleted[0].targets[0]").value("10.0.0.1:8001"))
+                .andExpect(jsonPath("$.data.skipped[0].upstream").value("nacos.nacos-a.public.user-svc"))
+                .andExpect(jsonPath("$.data.skipped[0].reason").value("referenced by Kong service"))
+                .andExpect(jsonPath("$.data.warnings[0].upstream").value("existing.upstream"))
+                .andExpect(jsonPath("$.data.warnings[0].reason").isNotEmpty());
+
+        assertThat(kong.hasUpstream("nacos.nacos-a.public.demo-svc")).isFalse();
+        assertThat(kong.targetsOf("nacos.nacos-a.public.demo-svc")).isEmpty();
+        assertThat(kong.hasUpstream("nacos.nacos-a.public.user-svc")).isTrue();
+        assertThat(kong.hasUpstream("existing.upstream")).isTrue();
+        mockMvc.perform(get("/api/v1/subscriptions/sub-a").header(KEY_HEADER, KEY))
+                .andExpect(status().isNotFound());
+        assertThat(kong.operations())
+                .containsExactly(
+                        "delete-target:nacos.nacos-a.public.demo-svc/10.0.0.1:8001",
+                        "delete-upstream:nacos.nacos-a.public.demo-svc");
+    }
+
+    @Test
+    void cleanupOnSubscriptionWithoutKongObjectsReturnsEmptyReport() throws Exception {
+        createKong("kong-a");
+        createRegistry("nacos-a");
+        postJson("/api/v1/subscriptions", subscription("sub-empty", List.of("demo-svc")))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(delete("/api/v1/subscriptions/sub-empty?cleanup=true").header(KEY_HEADER, KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.dry_run").value(false))
+                .andExpect(jsonPath("$.data.deleted").isEmpty())
+                .andExpect(jsonPath("$.data.skipped").isEmpty())
+                .andExpect(jsonPath("$.data.warnings").isEmpty());
+        mockMvc.perform(get("/api/v1/subscriptions/sub-empty").header(KEY_HEADER, KEY))
+                .andExpect(status().isNotFound());
+    }
+
+    private void seedCleanupFixture(String name) throws Exception {
+        kong.addUpstream("nacos.nacos-a.public.demo-svc", List.of("nacos-sync", "nacos-sync:" + name));
+        kong.addTargetDirect("nacos.nacos-a.public.demo-svc", "10.0.0.1:8001", 100);
+        kong.addUpstream("nacos.nacos-a.public.user-svc", List.of("nacos-sync", "nacos-sync:" + name));
+        kong.addTargetDirect("nacos.nacos-a.public.user-svc", "10.0.0.2:8001", 100);
+        kong.addUpstream("existing.upstream", List.of("nacos-sync", "nacos-sync:" + name));
+        kong.addService("web-svc", "nacos.nacos-a.public.user-svc");
+        postJson("/api/v1/subscriptions", subscription(name, List.of("demo-svc", "user-svc")))
+                .andExpect(status().isCreated());
+    }
+
     private Map<String, Object> subscription(String name, List<String> services) {
         return Map.of("name", name, "kong_cluster", "kong-a", "registry", "nacos-a", "services", services);
     }

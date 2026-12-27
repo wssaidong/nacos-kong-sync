@@ -53,8 +53,14 @@ public class SubscriptionController {
     }
 
     @DeleteMapping("/{name}")
-    public ResponseEntity<ApiResponse<Void>> delete(@PathVariable String name) {
-        service.delete(name);
+    public ResponseEntity<?> delete(
+            @PathVariable String name,
+            @RequestParam(name = "cleanup", required = false, defaultValue = "false") boolean cleanup,
+            @RequestParam(name = "dryRun", required = false, defaultValue = "false") boolean dryRun) {
+        ApiModels.SubscriptionCleanupView report = service.deleteWithCleanup(name, cleanup, dryRun);
+        if (cleanup) {
+            return ApiResponses.ok(report);
+        }
         return ApiResponses.empty();
     }
 
