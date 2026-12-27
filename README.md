@@ -3,6 +3,7 @@
 # nacos-kong-sync
 
 [![GHCR](https://img.shields.io/badge/GHCR-wssaidong%2Fnacos--kong--sync-blue)](https://github.com/wssaidong/nacos-kong-sync/pkgs/container/nacos-kong-sync)
+[![skills.sh](https://skills.sh/b/wssaidong/nacos-kong-sync)](https://skills.sh/wssaidong/nacos-kong-sync)
 
 Syncs Nacos service instances into Kong Upstreams and Targets. Runs standalone with a built-in admin API and SQLite storage; a single deployment centrally manages multiple Kong clusters.
 
@@ -80,6 +81,8 @@ For the full architecture overview, module dependencies, reconciliation flow, ma
 Java 21 · Spring Boot 4.2 · Maven 3.9 (Wrapper) · SQLite (spring-jdbc) · Micrometer · JUnit 5 · MockWebServer · Testcontainers · Spotless + Checkstyle + JaCoCo
 
 ## Quick Start
+
+Install as an agent skill: `npx skills add wssaidong/nacos-kong-sync` — the operations playbook lives in [skills/nacos-kong-sync/SKILL.md](skills/nacos-kong-sync/SKILL.md).
 
 Requirements: JDK 21 and the Maven Wrapper (`./mvnw` is included in the repo). For local Nacos/Kong integration testing, Docker Compose is available; to use `.devcontainer`, open the repo in VS Code / Dev Containers, or run `devcontainer up --workspace-folder .`.
 
