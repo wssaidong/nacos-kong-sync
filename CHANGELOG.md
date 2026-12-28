@@ -2,6 +2,17 @@
 
 本文件记录所有对用户有影响的变更。格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## [0.9.0] - 2026-12-28
+
+### Added
+
+- 金丝雀发布（issue #28）：`sync_policy.canary` 按实例 metadata 分组灰度——`match.metadata` 单条件（如 `version=v2`）+ `weight_percent`（0–100）定义灰度组占全服流量的百分比；叠加次序为「组间比例 → 组内既有权重策略」（组内先按既有策略归一，整组乘灰度比例）。空灰度组自动全量回落 base（无 503），全灰度组等价全量发布；比例随订阅 PUT 热更新即时生效；不配置 `canary` 时行为与既往完全一致（专项断言）。REST / CLI（`--sync-policy` JSON）/ MCP 三入口透传；灰度调整计入 `nks.targets.changes` 可观测。
+- CLI/MCP native 单二进制（issue #32）：GraalVM native-image 产出 `nacos-kong-sync-cli`（linux amd64/arm64 + macos aarch64），CLI 全命令与 `--mcp` stdio 全握手冒烟通过，启动毫秒级；随 Release 附产物与 SHA256。仓内 reachability 元数据（picocli/McpSchema/JSON schema 校验资源/logback status 静音），主服务端不 native 化（范围红线）。
+
+### Compatibility
+
+- 无破坏性变更。`canary` 为 `sync_policy` 新可选块，不配置行为不变（专项断言）；native CLI 与 JVM CLI/MCP 同套测试双模式跑，行为一致；JVM 分发方式不变。
+
 ## [0.8.0] - 2026-12-28
 
 ### Added
