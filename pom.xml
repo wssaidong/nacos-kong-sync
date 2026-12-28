@@ -215,9 +215,11 @@
 
   <profiles>
     <!-- issue 32:仅客户端(CLI 与 MCP stdio)native 化,mainClass 指向 NksCliMain;
-         主服务端不走此 profile,默认构建零影响。需 GraalVM(native-image)环境。 -->
+         主服务端不走此 profile,默认构建零影响。需 GraalVM(native-image)环境。
+         注意:不能叫 native——spring-boot-starter-parent 4.2.0 自带同名 profile
+         (含 Spring AOT process-aot),按 ID 合并会把服务端 AOT 拉进客户端构建。 -->
     <profile>
-      <id>native</id>
+      <id>native-cli</id>
       <build>
         <plugins>
           <plugin>

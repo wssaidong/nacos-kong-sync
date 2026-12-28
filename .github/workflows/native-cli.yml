@@ -60,7 +60,7 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           cache: 'maven'
       - name: Build native image
-        run: ./mvnw -B -ntp -Pnative package -DskipTests
+        run: ./mvnw -B -ntp -Pnative-cli package -DskipTests
       - name: Smoke test (native)
         run: |
           BIN="target/nacos-kong-sync-cli"
