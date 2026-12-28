@@ -2,11 +2,12 @@
 
 本文件记录所有对用户有影响的变更。格式参考 Keep a Changelog，版本号遵循语义化版本。
 
-## [Unreleased]
+## [0.6.0] - 2026-12-28
 
 ### Added
 
 - 告警通知 webhook（issue #29）：六类触发器（`sync_failed` 连续失败 ≥3 次、恢复发 `sync_recovered`、`all_instances_cleared`、`drain_timeout`、`drift_unreconciled`、`engine_stopped` 引擎线程未捕获异常死亡、正常关闭不触发、`kong_unreachable`），出站格式 `generic` 统一 payload + 钉钉/企微/飞书卡片适配器，仅用 JDK HttpClient 不引新依赖；独立 Notifier + 内存有界队列（默认 1024，满丢最旧并计数）单线程消费，失败按 1s/5s/25s 退避重试 3 次，事件按 `(event, subscription[, service])` 在静默窗口（默认 300s，可配）内去重，通知尽力而为绝不反压同步。配置为全局 `nks.notifications.*`/环境变量 + 订阅级 `notifications` 字段（随订阅 PUT 热生效，订阅级优先）；CLI `--notifications` 与 MCP `notifications` 参数随订阅读写。
+- 官方 agent skill（issue #40）：新增 `skills/nacos-kong-sync/SKILL.md`（安装/快速上手/日常运维/MCP & CLI/排障五节），`npx skills add wssaidong/nacos-kong-sync` 一键安装给 AI agent，README 加 skills.sh 徽章。
 
 ### Compatibility
 
