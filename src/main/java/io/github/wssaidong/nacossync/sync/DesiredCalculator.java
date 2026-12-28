@@ -1,5 +1,6 @@
 package io.github.wssaidong.nacossync.sync;
 
+import io.github.wssaidong.nacossync.domain.CanaryPolicy;
 import io.github.wssaidong.nacossync.domain.Instance;
 import io.github.wssaidong.nacossync.domain.InstanceFilter;
 import io.github.wssaidong.nacossync.domain.Registry;
@@ -89,24 +90,79 @@ final class DesiredCalculator {
         if (scan.usable().isEmpty()) {
             return new Desired(Map.of(), List.of(), emptyReason(raw, scan.anyCandidate(), scan.anyHealthy()));
         }
-        boolean allEqualWeights = scan.usable().stream()
-                .allMatch(candidate -> Double.compare(
-                                candidate.instance().weight(),
-                                scan.usable().get(0).instance().weight())
-                        == 0);
+        CanaryPolicy canary = policy == null ? null : policy.canary();
+        boolean canaryConfigured = canary != null && canary.configured();
         TargetTagRule tagRule = policy == null ? null : policy.targetTags();
         boolean taggable = tagRule != null && !tagRule.isEmpty();
-        Map<String, Integer> weights = new LinkedHashMap<>();
+        // 地址归属与 tags 都取首个候选(同地址首实例语义);灰度判定同样按地址归属
+        Map<String, Boolean> grayByAddress = new LinkedHashMap<>();
         Map<String, List<String>> tagsByAddress = new LinkedHashMap<>();
+        List<Candidate> baseCandidates = new ArrayList<>();
+        List<Candidate> grayCandidates = new ArrayList<>();
         for (Candidate candidate : scan.usable()) {
             String address = TargetAddresses.of(candidate.instance().ip(), candidate.port());
-            weights.merge(address, kongWeight(policy, candidate.instance().weight(), allEqualWeights), Math::max);
-            // 同地址多实例时取首个实例的 tags(地址级 tag 语义,不随权重合并变化)
+            boolean gray = grayByAddress.computeIfAbsent(
+                    address, key -> canaryConfigured && canary.matches(candidate.instance()));
+            (gray ? grayCandidates : baseCandidates).add(candidate);
             tagsByAddress.putIfAbsent(address, taggable ? tagRule.tagsFor(candidate.instance()) : List.of());
         }
+        boolean canaryActive = canaryConfigured && !baseCandidates.isEmpty() && !grayCandidates.isEmpty();
+        if (canaryConfigured && !canaryActive) {
+            // 空灰度组自动全量回落 base,全灰度等价全量发布:不分组、不缩放,行为与未配置一致(无 503)
+            baseCandidates.addAll(grayCandidates);
+            grayCandidates.clear();
+        }
+        Map<String, Integer> baseWeights = groupWeights(policy, baseCandidates);
+        Map<String, Integer> grayWeights = groupWeights(policy, grayCandidates);
+        if (canaryActive) {
+            applyCanaryRatio(canary, baseWeights, grayWeights);
+        }
+        Map<String, Integer> weights = new LinkedHashMap<>(baseWeights);
+        weights.putAll(grayWeights);
         List<DesiredTarget> targets = new ArrayList<>();
         weights.forEach((target, weight) -> targets.add(new DesiredTarget(target, weight, tagsByAddress.get(target))));
         return new Desired(weights, targets, null);
+    }
+
+    /** 组内权重:走既有换算策略,同地址取最大;allEqualWeights 等权判定只在组内(组间互不影响)。 */
+    private static Map<String, Integer> groupWeights(SyncPolicy policy, List<Candidate> candidates) {
+        if (candidates.isEmpty()) {
+            return new LinkedHashMap<>();
+        }
+        boolean allEqualWeights = candidates.stream()
+                .allMatch(candidate -> Double.compare(
+                                candidate.instance().weight(),
+                                candidates.get(0).instance().weight())
+                        == 0);
+        Map<String, Integer> weights = new LinkedHashMap<>();
+        for (Candidate candidate : candidates) {
+            String address = TargetAddresses.of(candidate.instance().ip(), candidate.port());
+            weights.merge(address, kongWeight(policy, candidate.instance().weight(), allEqualWeights), Math::max);
+        }
+        return weights;
+    }
+
+    /**
+     * 组间比例(issue 28 受理 ADR:组间比例 → 组内既有策略):base 组保持既有策略权重不变,
+     * 灰度组按 weight_percent:(100-weight_percent) 等比缩放;0/100 为边界,非目标组写最小权重 1。
+     */
+    private static void applyCanaryRatio(
+            CanaryPolicy canary, Map<String, Integer> baseWeights, Map<String, Integer> grayWeights) {
+        int percent = canary.percent();
+        if (percent == CanaryPolicy.MAX_PERCENT) {
+            baseWeights.replaceAll((address, weight) -> 1);
+            return;
+        }
+        if (percent == CanaryPolicy.MIN_PERCENT) {
+            grayWeights.replaceAll((address, weight) -> 1);
+            return;
+        }
+        double baseSum =
+                baseWeights.values().stream().mapToInt(Integer::intValue).sum();
+        double graySum =
+                grayWeights.values().stream().mapToInt(Integer::intValue).sum();
+        double factor = (percent / (100.0 - percent)) * (baseSum / graySum);
+        grayWeights.replaceAll((address, weight) -> clampWeight(Math.round(weight * factor)));
     }
 
     private static String emptyReason(List<Instance> raw, boolean anyCandidate, boolean anyHealthy) {
@@ -135,7 +191,10 @@ final class DesiredCalculator {
             case "normalize" -> value = allEqualWeights ? 1.0 : Math.round(nacosWeight * 100.0);
             default -> value = Math.round(nacosWeight * 100.0);
         }
-        long scaled = Math.round(value);
+        return clampWeight(Math.round(value));
+    }
+
+    static int clampWeight(long scaled) {
         if (scaled < 1) {
             return 1;
         }

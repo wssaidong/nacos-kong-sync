@@ -1,6 +1,7 @@
 package io.github.wssaidong.nacossync.api;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import io.github.wssaidong.nacossync.domain.CanaryPolicy;
 import io.github.wssaidong.nacossync.domain.InstanceFilter;
 import io.github.wssaidong.nacossync.domain.KongCluster;
 import io.github.wssaidong.nacossync.domain.Registry;
@@ -145,13 +146,41 @@ public final class ApiModels {
         }
     }
 
+    /** 金丝雀发布分组(issue 28):match.metadata 单条件 key=value + weight_percent(0-100)。 */
+    public record CanaryView(MatchView match, Integer weightPercent) {
+
+        public CanaryPolicy toDomain() {
+            try {
+                return new CanaryPolicy(match == null ? null : match.toDomain(), weightPercent).validated();
+            } catch (IllegalArgumentException e) {
+                throw ApiException.badRequest(e.getMessage());
+            }
+        }
+
+        public static CanaryView from(CanaryPolicy canary) {
+            if (canary == null) {
+                return null;
+            }
+            return new CanaryView(
+                    canary.match() == null ? null : new MatchView(canary.match().metadata()), canary.weightPercent());
+        }
+
+        public record MatchView(Map<String, String> metadata) {
+
+            public CanaryPolicy.MatchRule toDomain() {
+                return new CanaryPolicy.MatchRule(metadata);
+            }
+        }
+    }
+
     public record SyncPolicyView(
             String weightStrategy,
             Double fixedWeight,
             InstanceFilterView filters,
             TargetTagRuleView targetTags,
             Integer drainSec,
-            Boolean reconcileUpstreamConfig) {
+            Boolean reconcileUpstreamConfig,
+            CanaryView canary) {
 
         public SyncPolicy toDomain() {
             try {
@@ -161,7 +190,8 @@ public final class ApiModels {
                                 filters == null ? null : filters.toDomain(),
                                 targetTags == null ? null : targetTags.toDomain(),
                                 drainSec,
-                                reconcileUpstreamConfig)
+                                reconcileUpstreamConfig,
+                                canary == null ? null : canary.toDomain())
                         .validated();
             } catch (IllegalArgumentException e) {
                 throw ApiException.badRequest(e.getMessage());
@@ -284,7 +314,8 @@ public final class ApiModels {
                                     override.syncPolicy().targetTags().fromMetadata(),
                                     override.syncPolicy().targetTags().fixed()),
                     override.syncPolicy().drainSec(),
-                    override.syncPolicy().reconcileUpstreamConfig()));
+                    override.syncPolicy().reconcileUpstreamConfig(),
+                    CanaryView.from(override.syncPolicy().canary())));
         }
     }
 

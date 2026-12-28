@@ -2,6 +2,7 @@ package io.github.wssaidong.nacossync.sync;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.github.wssaidong.nacossync.domain.CanaryPolicy;
 import io.github.wssaidong.nacossync.domain.Instance;
 import io.github.wssaidong.nacossync.domain.InstanceFilter;
 import io.github.wssaidong.nacossync.domain.Registry;
@@ -179,5 +180,120 @@ class DesiredCalculatorTest {
                 .isEqualTo(1);
         assertThat(DesiredCalculator.kongWeight(new SyncPolicy("raw", null, null, null, null, null), 0.4, false))
                 .isEqualTo(1);
+    }
+
+    private static final List<Instance> CANARY_MIX = List.of(
+            new Instance("10.0.0.1", 8001, 1.0, true, true, null, Map.of("version", "stable")),
+            new Instance("10.0.0.2", 8002, 1.0, true, true, null, Map.of("version", "stable")),
+            new Instance("10.0.0.3", 8003, 1.0, true, true, null, Map.of("version", "stable")),
+            new Instance("10.0.0.9", 8009, 1.0, true, true, null, Map.of("version", "gray")));
+
+    private static SyncPolicy canaryPolicy(String key, String value, int percent) {
+        return new SyncPolicy(
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                new CanaryPolicy(new CanaryPolicy.MatchRule(Map.of(key, value)), percent));
+    }
+
+    @Test
+    void canarySplitsGroupRatioThenKeepsInGroupStrategy() {
+        DesiredCalculator.Desired desired = compute(canaryPolicy("version", "gray", 10), CANARY_MIX);
+        assertThat(desired.targets())
+                .containsExactly(
+                        new DesiredTarget("10.0.0.1:8001", 100),
+                        new DesiredTarget("10.0.0.2:8002", 100),
+                        new DesiredTarget("10.0.0.3:8003", 100),
+                        new DesiredTarget("10.0.0.9:8009", 33));
+        double grayShare = desired.weights().get("10.0.0.9:8009")
+                / (double) desired.weights().values().stream()
+                        .mapToInt(Integer::intValue)
+                        .sum();
+        assertThat(grayShare).isBetween(0.098, 0.102);
+    }
+
+    @Test
+    void canaryKeepsInGroupWeightRatiosOfGrayInstances() {
+        List<Instance> unequalGray = List.of(
+                new Instance("10.0.0.1", 8001, 1.0, true, true, null, Map.of("version", "stable")),
+                new Instance("10.0.0.2", 8002, 1.0, true, true, null, Map.of("version", "stable")),
+                new Instance("10.0.0.3", 8003, 1.0, true, true, null, Map.of("version", "stable")),
+                new Instance("10.0.0.9", 8009, 4.0, true, true, null, Map.of("version", "gray")),
+                new Instance("10.0.0.8", 8008, 1.0, true, true, null, Map.of("version", "gray")));
+        DesiredCalculator.Desired desired = compute(canaryPolicy("version", "gray", 20), unequalGray);
+        assertThat(desired.targets())
+                .containsExactly(
+                        new DesiredTarget("10.0.0.1:8001", 100),
+                        new DesiredTarget("10.0.0.2:8002", 100),
+                        new DesiredTarget("10.0.0.3:8003", 100),
+                        new DesiredTarget("10.0.0.9:8009", 60),
+                        new DesiredTarget("10.0.0.8:8008", 15));
+        assertThat(desired.weights().get("10.0.0.9:8009"))
+                .isEqualTo(desired.weights().get("10.0.0.8:8008") * 4);
+    }
+
+    @Test
+    void canaryHotUpdatePercentTakesEffectOnRecompute() {
+        assertThat(compute(canaryPolicy("version", "gray", 10), CANARY_MIX).weights())
+                .containsEntry("10.0.0.9:8009", 33);
+        assertThat(compute(canaryPolicy("version", "gray", 50), CANARY_MIX).weights())
+                .containsEntry("10.0.0.9:8009", 300)
+                .containsEntry("10.0.0.1:8001", 100);
+    }
+
+    @Test
+    void canaryEmptyGrayGroupFallsBackToBaseWithoutTargets() {
+        DesiredCalculator.Desired fallback = compute(canaryPolicy("version", "blue", 10), CANARY_MIX);
+        DesiredCalculator.Desired legacy = compute(SyncPolicy.DEFAULT, CANARY_MIX);
+        assertThat(fallback.targets()).isEqualTo(legacy.targets());
+        assertThat(fallback.reason()).isNull();
+        assertThat(fallback.weights()).hasSize(4);
+    }
+
+    @Test
+    void canaryAllGrayGroupSkipsSplit() {
+        DesiredCalculator.Desired desired = compute(canaryPolicy("version", "stable", 10), CANARY_MIX.subList(0, 3));
+        assertThat(desired.targets())
+                .containsExactly(
+                        new DesiredTarget("10.0.0.1:8001", 100),
+                        new DesiredTarget("10.0.0.2:8002", 100),
+                        new DesiredTarget("10.0.0.3:8003", 100));
+    }
+
+    @Test
+    void canaryBoundaryPercentsWriteMinimumWeightForOtherGroup() {
+        DesiredCalculator.Desired zero = compute(canaryPolicy("version", "gray", 0), CANARY_MIX);
+        assertThat(zero.weights()).containsEntry("10.0.0.9:8009", 1).containsEntry("10.0.0.1:8001", 100);
+        DesiredCalculator.Desired full = compute(canaryPolicy("version", "gray", 100), CANARY_MIX);
+        assertThat(full.weights())
+                .containsEntry("10.0.0.9:8009", 100)
+                .containsEntry("10.0.0.1:8001", 1)
+                .containsEntry("10.0.0.2:8002", 1)
+                .containsEntry("10.0.0.3:8003", 1);
+    }
+
+    @Test
+    void canaryUnhealthyGrayInstanceFallsBackToBase() {
+        List<Instance> grayDown = List.of(
+                new Instance("10.0.0.1", 8001, 1.0, true, true, null, Map.of("version", "stable")),
+                new Instance("10.0.0.9", 8009, 1.0, false, true, null, Map.of("version", "gray")));
+        DesiredCalculator.Desired desired = compute(canaryPolicy("version", "gray", 10), grayDown);
+        assertThat(desired.targets()).containsExactly(new DesiredTarget("10.0.0.1:8001", 100));
+    }
+
+    @Test
+    void withoutCanaryBehaviorStaysIdentical() {
+        DesiredCalculator.Desired desired = compute(
+                new SyncPolicy(null, null, null, new TargetTagRule(Map.of("version", "v:"), List.of()), null, null),
+                CANARY_MIX);
+        assertThat(desired.targets())
+                .containsExactly(
+                        new DesiredTarget("10.0.0.1:8001", 100, List.of("v:stable")),
+                        new DesiredTarget("10.0.0.2:8002", 100, List.of("v:stable")),
+                        new DesiredTarget("10.0.0.3:8003", 100, List.of("v:stable")),
+                        new DesiredTarget("10.0.0.9:8009", 100, List.of("v:gray")));
     }
 }

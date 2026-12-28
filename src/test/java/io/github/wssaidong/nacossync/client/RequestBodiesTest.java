@@ -55,6 +55,31 @@ class RequestBodiesTest {
                 .isEqualTo("sync_failed");
     }
 
+    /** CLI --sync-policy 与 MCP sync_policy 均以 JSON 字符串透传(issue 28):canary 块原样进请求体。 */
+    @Test
+    void canaryPolicyJsonPassesThroughForCliAndMcpEntries() {
+        String policy = "{\"canary\":{\"match\":{\"metadata\":{\"version\":\"gray\"}},\"weight_percent\":10}}";
+
+        JsonNode body = RequestBodies.subscription().syncPolicy(policy).build();
+        assertThat(body.get("sync_policy").get("canary").get("weight_percent").asInt())
+                .isEqualTo(10);
+        assertThat(body.get("sync_policy")
+                        .get("canary")
+                        .get("match")
+                        .get("metadata")
+                        .get("version")
+                        .asText())
+                .isEqualTo("gray");
+
+        JsonNode override = RequestBodies.replicationTargetBody("kong-b", policy, Boolean.TRUE);
+        assertThat(override.get("config_override")
+                        .get("sync_policy")
+                        .get("canary")
+                        .get("weight_percent")
+                        .asInt())
+                .isEqualTo(10);
+    }
+
     @Test
     void notificationsFieldIsOmittedWhenAbsent() {
         JsonNode body = RequestBodies.subscription().name("demo").build();

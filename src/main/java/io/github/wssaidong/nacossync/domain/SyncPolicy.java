@@ -8,7 +8,7 @@ import java.util.Locale;
  * weightStrategy:scale(Nacos 权重 ×100,默认)/ raw / normalize / fixed;
  * fixedWeight:fixed 策略的固定权重;filters:实例 include/exclude;
  * targetTags:实例 metadata 与固定值到 target tags 的映射;drainSec:优雅摘流等待秒数;
- * reconcileUpstreamConfig:upstream 配置漂移收敛开关。
+ * reconcileUpstreamConfig:upstream 配置漂移收敛开关;canary:金丝雀发布分组策略(issue 28)。
  */
 public record SyncPolicy(
         String weightStrategy,
@@ -16,14 +16,25 @@ public record SyncPolicy(
         InstanceFilter filters,
         TargetTagRule targetTags,
         Integer drainSec,
-        Boolean reconcileUpstreamConfig) {
+        Boolean reconcileUpstreamConfig,
+        CanaryPolicy canary) {
 
-    public static final SyncPolicy DEFAULT = new SyncPolicy(null, null, null, null, null, null);
+    public static final SyncPolicy DEFAULT = new SyncPolicy(null, null, null, null, null, null, null);
     public static final List<String> WEIGHT_STRATEGIES = List.of("scale", "raw", "normalize", "fixed");
 
     public SyncPolicy {
         filters = filters == null ? null : filters.normalized();
         targetTags = targetTags == null ? null : targetTags.normalized();
+    }
+
+    public SyncPolicy(
+            String weightStrategy,
+            Double fixedWeight,
+            InstanceFilter filters,
+            TargetTagRule targetTags,
+            Integer drainSec,
+            Boolean reconcileUpstreamConfig) {
+        this(weightStrategy, fixedWeight, filters, targetTags, drainSec, reconcileUpstreamConfig, null);
     }
 
     public String effectiveWeightStrategy() {
@@ -60,6 +71,9 @@ public record SyncPolicy(
         }
         if (drainSec != null && drainSec < 0) {
             throw new IllegalArgumentException("drain_sec must be >= 0");
+        }
+        if (canary != null) {
+            canary.validated();
         }
         return this;
     }
