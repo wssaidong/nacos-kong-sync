@@ -32,7 +32,8 @@ public class ApiKeyFilter extends OncePerRequestFilter {
             "/assets/styles.css",
             "/assets/api.js",
             "/assets/ui.js",
-            "/assets/app.js");
+            "/assets/app.js",
+            "/assets/topology.js");
     private static final byte[] UNAUTHORIZED_BODY = String.format(
                     "{\"success\":false,\"code\":%d,\"message\":\"missing or invalid API key\",\"data\":null}",
                     HttpStatus.UNAUTHORIZED.value())

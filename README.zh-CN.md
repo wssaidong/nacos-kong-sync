@@ -14,7 +14,7 @@
 - 参考 Higress Nacos 服务注册能力：支持 `services: "*"` 通配符自动发现（分页服务列表、过滤 `consumers:`、动态增删服务、Nacos 3.x admin 服务列表）、注册中心级 `vport` 虚拟端口（默认 + 按服务/upstream 覆盖）、实例 metadata 过滤（忽略 `register-resource=mcp-bridge` 的 MCP 资源）；详见 [docs/higress-nacos-parity.md](docs/higress-nacos-parity.md)。
 - 管理 API：Kong 集群、Nacos 注册中心、订阅的增删改查，状态查询，手动触发对账；`X-API-Key` 鉴权。
 - CLI 与 MCP：`bin/nks` 命令行与 `--mcp` stdio 工具面都是管理 API 的薄客户端，语义与 REST 完全一致；`--mcp` 模式只起工具循环，不起 web/reconciler，不读写数据目录与 `.nks-lock`。
-- Web 控制台：浏览器打开 `http://<host>:8080/`，输入 `NKS_API_KEY` 即可可视化管理 Kong 集群、Nacos 注册中心（含 VPort）、订阅与目标状态；支持同步观测（数据一致率、期望/实际 Targets 差异、滞后检测、Prometheus 指标、自动刷新）、手动同步、响应式布局，原生静态资源无外部 CDN 依赖。
+- Web 控制台：浏览器打开 `http://<host>:8080/`，输入 `NKS_API_KEY` 即可可视化管理 Kong 集群、Nacos 注册中心（含 VPort）、订阅与目标状态；支持同步观测（数据一致率、期望/实际 Targets 差异、滞后检测、Prometheus 指标、自动刷新）、手动同步、响应式布局，原生静态资源无外部 CDN 依赖；订阅详情内嵌「拓扑视图」（订阅 → Nacos 实例 → Kong targets 三层映射 SVG，三色状态高亮 + 2 秒轮询）。
 - 存储：SQLite（WAL）+ 编号 SQL 迁移脚本，配置都在一个文件里，备份即恢复。
 - 可靠性：拉不到 Nacos/Kong 时不动 Kong；空结果先 5 秒复查，再按 `empty_grace_sec`（默认 300 秒，0 立即摘，-1 永不摘）摘除；失败按 1/2/4/8/16/30 秒退避；Kong 401/403 停写 60 秒；同一服务连续 5 轮写入记漂移告警。
 - 可观测性：统一状态接口 + `/actuator/health` + `/actuator/prometheus` 指标；结构化 JSON 日志（默认 ECS，可切换）。
@@ -35,6 +35,22 @@
 摘流进行中：`analytics-api` 实例全部从 Nacos 注销，targets 已置零权重等待在途请求排空（`drain_sec` 计时结束后删除）：
 
 [![摘流状态](docs/images/console-subscription-drain.png)](docs/images/console-subscription-drain.png)
+
+订阅详情新增「拓扑视图」tab(纯前端 SVG、零图库依赖):订阅 → Nacos 服务实例 → Kong targets 三层映射,按 status API 字段三色高亮(在线绿 / 摘流黄 / 漂移红),2 秒节流轮询自动刷新:
+
+[![订阅拓扑视图](docs/images/console-topology.png)](docs/images/console-topology.png)
+
+摘流中:实例从 Nacos 下线后,Kong 侧 targets 置零权重等待排空,拓扑以黄色虚线标出:
+
+[![摘流拓扑](docs/images/console-topology-drain.png)](docs/images/console-topology-drain.png)
+
+漂移:只读集群上期望权重与 Kong 实际权重不一致、Kong 侧存在非 Nacos 来源 target,拓扑以红色标出并给出差异明细:
+
+[![漂移拓扑](docs/images/console-topology-drift.png)](docs/images/console-topology-drift.png)
+
+服务无实例 / 空订阅 / Kong 不可达三种边界均有明确展示(另见 `docs/images/console-topology-{noinstances,empty,kongdown}.png`):
+
+[![无实例边界](docs/images/console-topology-noinstances.png)](docs/images/console-topology-noinstances.png)
 
 **CLI（`bin/nks`）**——与 REST 语义完全一致：
 

@@ -17,7 +17,7 @@ Nacos is a service registry and Kong is an API gateway. As instances scale up an
 - Modeled on Higress's Nacos service-registration capabilities: supports `services: "*"` wildcard auto-discovery (paginated service list, `consumers:` filtering, dynamic service add/remove, Nacos 3.x admin service list), registry-level `vport` virtual ports (default plus per-service/upstream overrides), and instance metadata filtering (MCP resources with `register-resource=mcp-bridge` are ignored); see [docs/higress-nacos-parity.md](docs/higress-nacos-parity.md).
 - Admin API: CRUD for Kong clusters, Nacos registries, and subscriptions; status queries; manual reconciliation trigger; authenticated with `X-API-Key`.
 - CLI and MCP: the `bin/nks` command line and the `--mcp` stdio tool surface are thin clients of the admin API with semantics identical to REST; `--mcp` mode only runs the tool loop — no web/reconciler, no data directory, no `.nks-lock`.
-- Web console: open `http://<host>:8080/` and enter the `NKS_API_KEY` to visually manage Kong clusters, Nacos registries (including VPort), subscriptions, and target status; supports sync observability (data-consistency rate, expected/actual target diffs, staleness detection, Prometheus metrics, auto refresh), manual sync, responsive layout, and native static assets without external CDN dependencies.
+- Web console: open `http://<host>:8080/` and enter the `NKS_API_KEY` to visually manage Kong clusters, Nacos registries (including VPort), subscriptions, and target status; supports sync observability (data-consistency rate, expected/actual target diffs, staleness detection, Prometheus metrics, auto refresh), manual sync, responsive layout, and native static assets without external CDN dependencies; subscription detail embeds a "Topology view" (subscription → Nacos instances → Kong targets SVG mapping with three-color status highlights and 2-second auto refresh).
 - Storage: SQLite (WAL) + numbered SQL migration scripts; all state in one file — backing it up is the recovery.
 - Reliability: when Nacos/Kong cannot be reached, Kong is left untouched; empty results get a 5-second recheck, then removal follows `empty_grace_sec` (default 300s, `0` removes immediately, `-1` never removes); failures back off 1/2/4/8/16/30 seconds; Kong 401/403 pauses writes to Kong for 60 seconds; five consecutive write rounds with drift on the same service raise a drift alert.
 - Observability: unified status endpoint + `/actuator/health` + `/actuator/prometheus` metrics; structured JSON logs (ECS by default, switchable).
@@ -38,6 +38,22 @@ Subscription detail drawer: expected/actual target details (Kong target id and w
 Drain in progress: all `analytics-api` instances were deregistered from Nacos, targets are zero-weighted while in-flight requests drain (`drain_sec` timer, removed when it elapses):
 
 [![Drain state](docs/images/console-subscription-drain.png)](docs/images/console-subscription-drain.png)
+
+The subscription detail drawer gained a "Topology view" tab (pure front-end SVG, zero graph libraries): subscription → Nacos instances → Kong targets three-layer mapping with three-color status highlights (online green / draining yellow / drift red), auto-refreshed by a 2-second throttled poll:
+
+[![Subscription topology](docs/images/console-topology.png)](docs/images/console-topology.png)
+
+Draining: after instances go offline in Nacos, Kong targets are zero-weighted awaiting drain — shown as yellow dashed nodes:
+
+[![Drain topology](docs/images/console-topology-drain.png)](docs/images/console-topology-drain.png)
+
+Drift: on a read-only cluster, expected weights differ from actual Kong weights, plus a target on Kong without a Nacos source — red, with a diff list:
+
+[![Drift topology](docs/images/console-topology-drift.png)](docs/images/console-topology-drift.png)
+
+Three boundaries are shown explicitly: no instances / empty subscription / Kong unreachable (see also `docs/images/console-topology-{noinstances,empty,kongdown}.png`):
+
+[![No instances boundary](docs/images/console-topology-noinstances.png)](docs/images/console-topology-noinstances.png)
 
 **CLI (`bin/nks`)** — semantics identical to the REST API:
 

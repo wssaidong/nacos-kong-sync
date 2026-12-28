@@ -58,7 +58,9 @@ class ConsoleWebTest {
 
     @Test
     void consoleAssetsAreServedWithExpectedContent() throws Exception {
-        for (String path : new String[] {"/assets/app.js", "/assets/api.js", "/assets/ui.js", "/assets/styles.css"}) {
+        for (String path : new String[] {
+            "/assets/app.js", "/assets/api.js", "/assets/ui.js", "/assets/topology.js", "/assets/styles.css"
+        }) {
             mockMvc.perform(get(path))
                     .andExpect(status().isOk())
                     .andExpect(content().string(not(emptyOrNullString())));
@@ -72,6 +74,9 @@ class ConsoleWebTest {
         mockMvc.perform(get("/assets/ui.js"))
                 .andExpect(content().string(containsString("openFormDialog")))
                 .andExpect(content().string(containsString("toast")));
+        mockMvc.perform(get("/assets/topology.js"))
+                .andExpect(content().string(containsString("buildSubscriptionTopology")))
+                .andExpect(content().string(containsString("createTopologyPoller")));
         mockMvc.perform(get("/assets/styles.css"))
                 .andExpect(content().contentTypeCompatibleWith(MediaType.parseMediaType("text/css")))
                 .andExpect(content().string(containsString("--accent")))
