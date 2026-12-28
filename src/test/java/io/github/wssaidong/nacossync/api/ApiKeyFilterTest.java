@@ -77,6 +77,25 @@ class ApiKeyFilterTest {
         }
     }
 
+    @Test
+    void mcpEndpointIsNeverWhitelisted() throws ServletException, IOException {
+        ApiKeyFilter filter = new ApiKeyFilter("secret-key");
+
+        assertThat(filter.shouldNotFilter(request("/mcp", null))).isFalse();
+
+        AtomicBoolean passed = new AtomicBoolean(false);
+        filter.doFilter(request("/mcp", null), response, (req, res) -> passed.set(true));
+        assertThat(passed).isFalse();
+        assertThat(response.getStatus()).isEqualTo(401);
+
+        filter.doFilter(request("/mcp", "wrong"), response, (req, res) -> passed.set(true));
+        assertThat(passed).isFalse();
+        assertThat(response.getStatus()).isEqualTo(401);
+
+        filter.doFilter(request("/mcp", "secret-key"), response, (req, res) -> passed.set(true));
+        assertThat(passed).isTrue();
+    }
+
     private MockHttpServletRequest request(String path, String key) {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", path);
         if (key != null) {

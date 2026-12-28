@@ -19,7 +19,7 @@ import org.slf4j.LoggerFactory;
  */
 public final class McpMode {
 
-    private static final String SERVER_NAME = "nacos-kong-sync";
+    static final String SERVER_NAME = "nacos-kong-sync";
 
     private McpMode() {}
 
@@ -88,7 +88,7 @@ public final class McpMode {
         }
     }
 
-    private static String version() {
+    static String version() {
         String version = McpMode.class.getPackage() == null
                 ? null
                 : McpMode.class.getPackage().getImplementationVersion();
