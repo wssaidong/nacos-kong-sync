@@ -229,15 +229,10 @@
             <configuration>
               <mainClass>io.github.wssaidong.nacossync.cli.NksCliMain</mainClass>
               <imageName>nacos-kong-sync-cli</imageName>
-              <!-- reachability 仓库只取客户端依赖,服务端(spring/tomcat/nacos)元数据不进客户端二进制 -->
+              <!-- 关闭 reachability 仓库:spring/tomcat/nacos 等服务端元数据不进客户端二进制,
+                   反射配置单一来源 = 仓内 META-INF/native-image(this repo 提交的配置) -->
               <metadataRepository>
-                <enabled>true</enabled>
-                <dependencies>
-                  <dependency>info.picocli:picocli</dependency>
-                  <dependency>tools.jackson.core:jackson-core</dependency>
-                  <dependency>tools.jackson.core:jackson-databind</dependency>
-                  <dependency>tools.jackson.dataformat:jackson-dataformat-yaml</dependency>
-                </dependencies>
+                <enabled>false</enabled>
               </metadataRepository>
               <buildArgs>
                 <buildArg>--no-fallback</buildArg>
