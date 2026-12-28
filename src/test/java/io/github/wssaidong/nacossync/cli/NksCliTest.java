@@ -10,6 +10,8 @@ import okhttp3.mockwebserver.RecordedRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import picocli.CommandLine;
+import picocli.CommandLine.Command;
 
 class NksCliTest {
 
@@ -362,5 +364,33 @@ class NksCliTest {
         assertThat(NksCli.resolveApiKey("", "env-key")).isEqualTo("env-key");
         assertThat(NksCli.resolveApiKey(null, "env-key")).isEqualTo("env-key");
         assertThat(NksCli.resolveApiKey(null, "")).isEmpty();
+    }
+
+    @Test
+    void topLevelVerbsDerivedFromPicocliCommandTree() {
+        assertThat(NksCli.topLevelVerbs()).containsExactlyInAnyOrder("subscription", "registry", "cluster");
+    }
+
+    @Test
+    void topLevelVerbsFollowNewlyRegisteredCommand() {
+        CommandLine root = new CommandLine(new NksCli());
+        root.addSubcommand("backup", new BackupCmd());
+        assertThat(NksCli.topLevelVerbs(root)).contains("backup");
+    }
+
+    @Command(name = "backup", description = "测试用合成顶层命令。")
+    static final class BackupCmd implements Runnable {
+
+        @Override
+        public void run() {}
+    }
+
+    @Test
+    void bareGlobalOptionMissingValueFailsReadableBeforeAnyServerStartup() {
+        int code = NksCli.execute(new String[] {"--server"}, outWriter(), errWriter());
+
+        assertThat(code).isEqualTo(2);
+        assertThat(stderr()).contains("Missing required parameter");
+        assertThat(stderr()).contains("--server");
     }
 }

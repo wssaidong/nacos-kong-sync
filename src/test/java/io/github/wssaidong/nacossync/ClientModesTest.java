@@ -2,6 +2,7 @@ package io.github.wssaidong.nacossync;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.github.wssaidong.nacossync.cli.NksCli;
 import org.junit.jupiter.api.Test;
 
 class ClientModesTest {
@@ -50,6 +51,24 @@ class ClientModesTest {
         assertThat(ClientModes.isClientInvocation(new String[] {"--help"})).isTrue();
         assertThat(ClientModes.isClientInvocation(new String[] {"-h"})).isTrue();
         assertThat(ClientModes.isClientInvocation(new String[] {"--help", "--server.port=9090"}))
+                .isTrue();
+    }
+
+    @Test
+    void everyTopLevelVerbFromPicocliTreeRoutesToCli() {
+        for (String verb : NksCli.topLevelVerbs()) {
+            assertThat(ClientModes.isClientInvocation(new String[] {verb, "list"}))
+                    .isTrue();
+        }
+    }
+
+    @Test
+    void bareGlobalOptionWithoutValueRoutesToCliInsteadOfSpring() {
+        assertThat(ClientModes.isClientInvocation(new String[] {"--server"})).isTrue();
+        assertThat(ClientModes.isClientInvocation(new String[] {"--api-key"})).isTrue();
+        assertThat(ClientModes.isClientInvocation(new String[] {"--server", "--api-key", "k"}))
+                .isTrue();
+        assertThat(ClientModes.isClientInvocation(new String[] {"--nks.data-dir=/data", "--server"}))
                 .isTrue();
     }
 }

@@ -3,6 +3,7 @@ package io.github.wssaidong.nacossync.cli;
 import io.github.wssaidong.nacossync.client.ClientConfig;
 import io.github.wssaidong.nacossync.client.NksApiClient;
 import java.io.PrintWriter;
+import java.util.Set;
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Mixin;
@@ -49,6 +50,15 @@ public class NksCli {
 
     public static int execute(String[] args, PrintWriter out, PrintWriter err) {
         return execute(args, out, err, ClientFactory.DEFAULT);
+    }
+
+    /** 顶层 CLI 动词从 picocli 命令树派生(issue 35):新增顶层命令只改 @Command subcommands 一处。 */
+    public static Set<String> topLevelVerbs() {
+        return topLevelVerbs(new CommandLine(new NksCli()));
+    }
+
+    static Set<String> topLevelVerbs(CommandLine root) {
+        return Set.copyOf(root.getSubcommands().keySet());
     }
 
     public static int execute(String[] args, PrintWriter out, PrintWriter err, ClientFactory factory) {
