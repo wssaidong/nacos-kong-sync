@@ -99,13 +99,7 @@ class CanaryPolicyWebTest {
         awaitCanaryWeight(upstream, 33);
         assertThat(weightOf(upstream, "10.0.0.1:8001")).isEqualTo(100);
         assertThat(weightOf(upstream, "10.0.0.9:8009")).isEqualTo(33);
-        assertThat(meterRegistry
-                        .get("nks.targets.changes")
-                        .tag("subscription", "sub-canary")
-                        .tag("operation", "added")
-                        .counter()
-                        .count())
-                .isEqualTo(4.0);
+        awaitCounter("added", 4.0);
 
         // 比例热更新:PUT 修改 weight_percent → manager.reload 重建引擎 → desired 重算生效
         Map<String, Object> updated = subscriptionBody(canaryBody("gray", 50));
@@ -119,6 +113,7 @@ class CanaryPolicyWebTest {
                 .andExpect(status().isOk());
         awaitCanaryWeight(upstream, 300);
         assertThat(weightOf(upstream, "10.0.0.1:8001")).isEqualTo(100);
+        awaitCounter("reweighted", 1.0);
     }
 
     @Test
@@ -152,8 +147,7 @@ class CanaryPolicyWebTest {
     }
 
     private void awaitCanaryWeight(String upstream, int grayWeight) throws Exception {
-        // 全量权重集合到位才放行:任一 target 缺失或权重未写齐即未落账完毕,
-        // 否则 metrics 断言会读到未写完的中间态(CI 双 job 必现的 4.0 vs 3.0)
+        // 全量权重集合到位才放行:任一 target 缺失或权重未写齐即未落账完毕
         Map<String, Integer> expected = Map.of(
                 "10.0.0.1:8001", 100,
                 "10.0.0.2:8002", 100,
@@ -170,6 +164,27 @@ class CanaryPolicyWebTest {
                 }
             }
             return true;
+        });
+    }
+
+    /**
+     * nks.targets.changes 计数也用 await 等齐:RecordingKongGateway 先写 Kong 再 record,
+     * 计数滞后于 FakeKong 状态可见;CI 2 核下虚拟线程 remount 延迟会把窗口拉到数十毫秒,
+     * 同步断言会读到少一次的中间态(必现 4.0 vs 3.0)。计量缺失(尚未 record)视为未就绪。
+     */
+    private void awaitCounter(String operation, double expected) throws Exception {
+        TestBackends.await(() -> {
+            try {
+                return meterRegistry
+                                .get("nks.targets.changes")
+                                .tag("subscription", "sub-canary")
+                                .tag("operation", operation)
+                                .counter()
+                                .count()
+                        == expected;
+            } catch (IllegalArgumentException meterMissing) {
+                return false;
+            }
         });
     }
 
