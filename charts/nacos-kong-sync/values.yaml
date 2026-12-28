@@ -87,6 +87,35 @@ ingress:
           pathType: Prefix
   tls: []
 
+# Render the bundled Grafana dashboard as a ConfigMap annotated for the
+# kube-prometheus-stack dashboard sidecar (label grafana_dashboard: "1").
+grafanaDashboard:
+  enabled: false
+  # ConfigMap name override; default is "<fullname>-dashboard".
+  name: ""
+  # Extra labels/annotations on the ConfigMap. The sidecar discovery label
+  # grafana_dashboard: "1" is always added by the chart.
+  labels: {}
+  annotations: {}
+  # Inline dashboard JSON override; default reads files/grafana-dashboard.json.
+  content: ""
+
+# Global defaults for alert webhook notifications (issue #29), applied when a
+# subscription does not define its own notifications list.
+notifications:
+  queueCapacity: 1024
+  timeoutSec: 5
+  silentWindowSec: 300
+  # Global fallback webhook list; rendered as NKS_NOTIFICATIONS_WEBHOOKS_<i>_URL /
+  # _<i>_FORMAT / _<i>_EVENTS_<j>. Leave url empty and set webhooksExistingSecret
+  # to read the URL from a Secret instead of putting tokens in release values.
+  webhooks: []
+  #   - url: https://oapi.dingtalk.com/robot/send?access_token=xxx
+  #     format: dingtalk
+  #     events: []            # empty means all events
+  # Secret holding webhook URLs when url above is empty; key webhook-<i>-url.
+  webhooksExistingSecret: ""
+
 persistence:
   enabled: true
   # Use an existing PVC instead of creating one. When set, the chart mounts this claim.

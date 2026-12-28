@@ -99,6 +99,70 @@ scrape_configs:
 
 `/actuator/health` is public and is used by the Kubernetes startup/readiness/liveness probes.
 
+## Grafana dashboard
+
+The chart bundles a Grafana dashboard (`files/grafana-dashboard.json`, six panel groups: sync loop, consistency, target changes, event volume, health, engine state) whose queries use only metrics already exposed by `/actuator/prometheus`.
+
+### Path 1: kube-prometheus-stack sidecar (automatic)
+
+Set `grafanaDashboard.enabled=true` and the chart renders a ConfigMap labeled `grafana_dashboard: "1"`. The Grafana sidecar in kube-prometheus-stack watches ConfigMaps with that label and loads the dashboard automatically.
+
+Prerequisites:
+
+- The Grafana pod runs the dashboard sidecar (`grafana.sidecar.dashboards.enabled=true`, default label `grafana_dashboard`). By default the sidecar only searches the namespace Grafana runs in — install the release into that namespace or enable cluster-wide search (`grafana.sidecar.dashboards.searchNamespace=ALL`).
+- A Prometheus data source that scrapes `nacos-kong-sync` (see the scraping notes above).
+
+```bash
+helm upgrade nacos-kong-sync charts/nacos-kong-sync \
+  --set existingSecret=nacos-kong-sync-api-key \
+  --set grafanaDashboard.enabled=true
+```
+
+Verify:
+
+```bash
+kubectl get configmap nacos-kong-sync-dashboard -o jsonpath='{.metadata.labels.grafana_dashboard}'
+# → 1, then open Grafana → Dashboards → "Nacos Kong Sync"
+```
+
+### Path 2: manual import
+
+Import `charts/nacos-kong-sync/files/grafana-dashboard.json` via Grafana → Dashboards → Import (works for Grafana 9+ and managed/standalone Grafana). Pick your Prometheus data source in the `数据源` selector at the top; the `订阅` selector filters per subscription.
+
+### Customization
+
+- `grafanaDashboard.name` overrides the ConfigMap name; `grafanaDashboard.labels`/`annotations` add metadata.
+- `grafanaDashboard.content` replaces the bundled JSON with inline dashboard JSON.
+
+## Alert webhook global defaults (issue #29)
+
+Subscriptions can carry their own `notifications` list (subscription-level wins; see the main README). The chart can also set the global fallback webhooks via values, which map to the `NKS_NOTIFICATIONS_*` environment variables:
+
+```yaml
+notifications:
+  queueCapacity: 1024      # NKS_NOTIFICATIONS_QUEUE_CAPACITY
+  timeoutSec: 5            # NKS_NOTIFICATIONS_TIMEOUT_SEC
+  silentWindowSec: 300     # NKS_NOTIFICATIONS_SILENT_WINDOW_SEC
+  webhooks:
+    - url: https://oapi.dingtalk.com/robot/send?access_token=xxx
+      format: dingtalk     # dingtalk | wecom | feishu | generic
+      events: []           # empty = all events
+```
+
+Webhook URLs usually contain tokens; anything written into values lands in Helm release history. To keep tokens out, leave `url` empty and reference an existing Secret — the chart then renders `NKS_NOTIFICATIONS_WEBHOOKS_<i>_URL` as a `secretKeyRef` to key `webhook-<i>-url`:
+
+```bash
+kubectl create secret generic nacos-kong-sync-webhooks \
+  --from-literal=webhook-0-url='https://oapi.dingtalk.com/robot/send?access_token=xxx'
+```
+
+```yaml
+notifications:
+  webhooks:
+    - format: dingtalk        # url comes from the Secret (webhook-0-url)
+  webhooksExistingSecret: nacos-kong-sync-webhooks
+```
+
 ## Values
 
 | Key | Default | Description |
@@ -127,6 +191,15 @@ scrape_configs:
 | `ingress.className` | `""` | IngressClass name |
 | `ingress.hosts` | `nacos-kong-sync.example.com` | Ingress hosts/paths |
 | `ingress.tls` | `[]` | Ingress TLS configuration |
+| `grafanaDashboard.enabled` | `false` | Render the bundled Grafana dashboard as a ConfigMap labeled `grafana_dashboard: "1"` |
+| `grafanaDashboard.name` | `""` | ConfigMap name override (`<fullname>-dashboard` by default) |
+| `grafanaDashboard.labels` / `annotations` | `{}` | Extra ConfigMap metadata |
+| `grafanaDashboard.content` | `""` | Inline dashboard JSON overriding `files/grafana-dashboard.json` |
+| `notifications.queueCapacity` | `1024` | `NKS_NOTIFICATIONS_QUEUE_CAPACITY` |
+| `notifications.timeoutSec` | `5` | `NKS_NOTIFICATIONS_TIMEOUT_SEC` |
+| `notifications.silentWindowSec` | `300` | `NKS_NOTIFICATIONS_SILENT_WINDOW_SEC` |
+| `notifications.webhooks` | `[]` | Global fallback webhook list → `NKS_NOTIFICATIONS_WEBHOOKS_<i>_*` |
+| `notifications.webhooksExistingSecret` | `""` | Secret providing webhook URLs (`webhook-<i>-url`) when `webhooks[i].url` is empty |
 | `persistence.enabled` | `true` | Create/use a PVC for `/data` |
 | `persistence.existingClaim` | `""` | Mount an existing PVC instead of creating one |
 | `persistence.storageClass` | `""` | StorageClass; `"-"` disables dynamic provisioning |

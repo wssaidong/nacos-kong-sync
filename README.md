@@ -249,6 +249,35 @@ After startup, open `http://<host>:8080/` in a browser (the port is set by `NKS_
 
 Console source lives in `src/main/resources/static/` (`index.html`, `assets/app.js`, `assets/api.js`, `assets/ui.js`, `assets/styles.css`, `favicon.svg`). The API key is only sent to this service as the `X-API-Key` request header; it never appears in the page HTML or logs.
 
+## Grafana dashboard
+
+The application exposes Prometheus metrics at `/actuator/prometheus` (protected by the same `X-API-Key`). The bundled Grafana dashboard (29 panels in six groups: sync loop, consistency, target changes, events, health, engine) is shipped in the Helm chart at `charts/nacos-kong-sync/files/grafana-dashboard.json`.
+
+**Path 1 — kube-prometheus-stack sidecar (recommended in cluster):** the chart can render the dashboard as a ConfigMap labeled `grafana_dashboard: "1"`. With `grafana-sidecar` dashboards enabled and `sidecar.dashboards.enabled=true` + `sidecar.dashboards.label=grafana_dashboard`, the sidecar auto-loads ConfigMaps carrying that label **from the Grafana namespace** (`sidecar.dashboards.searchNamespace` controls scope). Enable via:
+
+```console
+helm upgrade --install nacos-kong-sync charts/nacos-kong-sync \
+  --set grafanaDashboard.enabled=true
+```
+
+**Path 2 — manual import:** import `charts/nacos-kong-sync/files/grafana-dashboard.json` in Grafana (**Dashboards → New → Import**, Grafana 9+; pick your Prometheus datasource when prompted and pick the `subscription` variable values as needed). On first import, Grafana prompts for the data source — choose the Prometheus that scrapes the app.
+
+**Verify:** after enabling, check the rendered ConfigMap and the sidecar pickup:
+
+```console
+kubectl get configmap <release>-dashboard -o jsonpath='{.metadata.labels.grafana_dashboard}{"\n"}{.data}{"\n"}' | head
+```
+
+then find the dashboard in Grafana (**Dashboards → Nacos Kong Sync**), where the `subscription` template variable filters all panels to one or more subscriptions.
+
+Screenshots from the live demo environment (Prometheus 2.53 scraping the app, Grafana 11.4, real sync loop with instance churn):
+
+![Sync loop and consistency](docs/images/grafana-sync-loop.jpeg)
+
+![Target changes and events](docs/images/grafana-target-changes.jpeg)
+
+![Health and engine state](docs/images/grafana-engine.jpeg)
+
 ## Documentation
 
 Most of the linked documents are currently written in Chinese.

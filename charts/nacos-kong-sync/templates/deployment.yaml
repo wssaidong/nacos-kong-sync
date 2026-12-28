@@ -69,6 +69,29 @@ spec:
               value: {{ .Values.config.listTtlSec | quote }}
             - name: NKS_MAX_TARGET_EVENTS
               value: {{ .Values.config.maxTargetEvents | quote }}
+            - name: NKS_NOTIFICATIONS_QUEUE_CAPACITY
+              value: {{ .Values.notifications.queueCapacity | quote }}
+            - name: NKS_NOTIFICATIONS_TIMEOUT_SEC
+              value: {{ .Values.notifications.timeoutSec | quote }}
+            - name: NKS_NOTIFICATIONS_SILENT_WINDOW_SEC
+              value: {{ .Values.notifications.silentWindowSec | quote }}
+            {{- range $i, $w := .Values.notifications.webhooks }}
+            - name: NKS_NOTIFICATIONS_WEBHOOKS_{{ $i }}_URL
+              {{- if $w.url }}
+              value: {{ $w.url | quote }}
+              {{- else }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.notifications.webhooksExistingSecret }}
+                  key: webhook-{{ $i }}-url
+              {{- end }}
+            - name: NKS_NOTIFICATIONS_WEBHOOKS_{{ $i }}_FORMAT
+              value: {{ ($w.format | default "generic") | quote }}
+            {{- range $j, $e := $w.events }}
+            - name: NKS_NOTIFICATIONS_WEBHOOKS_{{ $i }}_EVENTS_{{ $j }}
+              value: {{ $e | quote }}
+            {{- end }}
+            {{- end }}
             - name: JAVA_OPTS
               value: {{ .Values.config.javaOpts | quote }}
             {{- with .Values.extraEnv }}
