@@ -1,0 +1,9 @@
+{
+  "resources": {
+    "includes": [
+      {"pattern": "^draft/2020-12/.*"}
+    ],
+    "excludes": []
+  },
+  "bundles": []
+}
