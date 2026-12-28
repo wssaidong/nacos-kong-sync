@@ -162,7 +162,7 @@
       "type": "timeseries",
       "title": "对账时延 · 平均",
       "id": 14,
-      "description": "nks.reconcile.duration Timer 未启用 histogram/percentiles,分位以 avg 与窗口最大值近似;需要真分位需在应用侧开启 percentiles-histogram(另行立单)。",
+      "description": "nks.reconcile.duration Timer 未启用 histogram/percentiles,分位以 avg 与窗口最大值近似;真分位见「对账时延 · 分位」面板(issue 47)。",
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "gridPos": { "h": 4, "w": 8, "x": 16, "y": 1 },
       "fieldConfig": {
@@ -500,7 +500,7 @@
       "type": "timeseries",
       "title": "Target 数量变化(5m 窗口)",
       "id": 31,
-      "description": "以 nks_targets{side=\"active\"} 在窗口内的变化次数近似增删事件;权重调整不改变数量,无法从现有指标区分(需后续新增变更计数器,另行立单)。",
+      "description": "以 nks_targets{side=\"active\"} 在窗口内的变化次数近似增删事件;精确的增/删/权重调整速率见「Target 变更率 · 按 operation」面板(nks_targets_changes_total,issue 47)。",
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "gridPos": { "h": 6, "w": 12, "x": 0, "y": 19 },
       "fieldConfig": {
@@ -1093,6 +1093,234 @@
           "legendFormat": "{{subscription}}",
           "range": true,
           "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "row",
+      "title": "通知与分位",
+      "id": 7,
+      "collapsed": false,
+      "panels": [],
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 46 }
+    },
+    {
+      "type": "timeseries",
+      "title": "告警队列深度",
+      "id": 71,
+      "description": "nks.notifications.queue.size:告警内存队列(ArrayBlockingQueue)当前深度;持续贴近容量说明 webhook 投递跟不上。",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 47 },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisPlacement": "auto",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": { "legend": false, "tooltip": false, "viz": false },
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": { "type": "linear" },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": { "group": "none", "mode": "none" },
+            "thresholdsStyle": { "mode": "off" }
+          },
+          "mappings": [],
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [{ "color": "green", "value": null }]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "calcs": ["lastNotNull", "max"], "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "editorMode": "code",
+          "expr": "nks_notifications_queue_size",
+          "legendFormat": "队列深度",
+          "range": true,
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "告警队列丢弃速率(dropped)",
+      "id": 72,
+      "description": "nks.notifications.dropped:队列满丢最旧事件的累计计数增速;大于 0 即说明告警事件被丢弃。",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 6, "w": 12, "x": 12, "y": 47 },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisPlacement": "auto",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": { "legend": false, "tooltip": false, "viz": false },
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": { "type": "linear" },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": { "group": "none", "mode": "none" },
+            "thresholdsStyle": { "mode": "off" }
+          },
+          "mappings": [],
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [{ "color": "green", "value": null }]
+          },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "calcs": ["sum"], "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "editorMode": "code",
+          "expr": "sum(rate(nks_notifications_dropped_total[$__rate_interval]))",
+          "legendFormat": "dropped/s",
+          "range": true,
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Target 变更率 · 按 operation",
+      "id": 73,
+      "description": "nks.targets.changes:按 added/removed/reweighted 分组的 target 变更计数速率,增删与权重调整可区分(issue 47)。",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 53 },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisPlacement": "auto",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": { "legend": false, "tooltip": false, "viz": false },
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": { "type": "linear" },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": { "group": "none", "mode": "none" },
+            "thresholdsStyle": { "mode": "off" }
+          },
+          "mappings": [],
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [{ "color": "green", "value": null }]
+          },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "calcs": ["sum"], "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "editorMode": "code",
+          "expr": "sum by (operation) (rate(nks_targets_changes_total{subscription=~\"$subscription\"}[$__rate_interval]))",
+          "legendFormat": "{{operation}}",
+          "range": true,
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "对账时延 · 分位(0.5/0.95/0.99)",
+      "id": 74,
+      "description": "nks.reconcile.duration Timer 客户端分位(quantile 标签),未启用 bucket histogram 以控制 series 数(issue 47)。",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 6, "w": 12, "x": 12, "y": 53 },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisPlacement": "auto",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": { "legend": false, "tooltip": false, "viz": false },
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": { "type": "linear" },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": { "group": "none", "mode": "none" },
+            "thresholdsStyle": { "mode": "off" }
+          },
+          "mappings": [],
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [{ "color": "green", "value": null }]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "calcs": ["lastNotNull", "max"], "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "editorMode": "code",
+          "expr": "max by (subscription) (nks_reconcile_duration_seconds{quantile=\"0.5\", subscription=~\"$subscription\"})",
+          "legendFormat": "p50 {{subscription}}",
+          "range": true,
+          "refId": "A"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "editorMode": "code",
+          "expr": "max by (subscription) (nks_reconcile_duration_seconds{quantile=\"0.95\", subscription=~\"$subscription\"})",
+          "legendFormat": "p95 {{subscription}}",
+          "range": true,
+          "refId": "B"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "editorMode": "code",
+          "expr": "max by (subscription) (nks_reconcile_duration_seconds{quantile=\"0.99\", subscription=~\"$subscription\"})",
+          "legendFormat": "p99 {{subscription}}",
+          "range": true,
+          "refId": "C"
         }
       ]
     }
