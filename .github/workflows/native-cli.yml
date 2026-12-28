@@ -4,6 +4,16 @@ on:
   push:
     tags:
       - 'v*'
+  pull_request:
+    paths:
+      - '.github/workflows/native-cli.yml'
+      - 'pom.xml'
+      - 'scripts/native-smoke.sh'
+      - 'src/main/resources/META-INF/native-image/**'
+      - 'src/main/java/io/github/wssaidong/nacossync/cli/**'
+      - 'src/main/java/io/github/wssaidong/nacossync/mcp/**'
+      - 'src/main/java/io/github/wssaidong/nacossync/client/**'
+      - 'src/main/java/io/github/wssaidong/nacossync/ClientModes.java'
   workflow_dispatch:
 
 permissions:
