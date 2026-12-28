@@ -29,6 +29,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import tools.jackson.databind.JsonNode;
 
 /**
  * 复制规则验收(issue 27):CRUD 与守卫、扇出同步、status/events 按集群、向后兼容红线、cleanup 全目标遍历。
@@ -122,6 +123,7 @@ class ReplicationTargetWebTest {
 
     @SuppressWarnings("IllegalCatch")
     private static void awaitStateSynced(MockMvc mvc, String subscription) throws Exception {
+        // 必须严格匹配顶层聚合 state:子串匹配会被 per-target 的 "synced" 误判为整体已同步(issue 51)
         TestBackends.await(() -> {
             try {
                 String body = mvc.perform(get("/api/v1/subscriptions/" + subscription + "/status")
@@ -129,7 +131,9 @@ class ReplicationTargetWebTest {
                         .andReturn()
                         .getResponse()
                         .getContentAsString();
-                return body.contains("\"state\":\"synced\"") && body.contains("\"targets\":[");
+                JsonNode data = JsonCodec.MAPPER.readTree(body).path("data");
+                return "synced".equals(data.path("state").asText(""))
+                        && data.path("targets").size() > 0;
             } catch (Exception e) {
                 return false;
             }
