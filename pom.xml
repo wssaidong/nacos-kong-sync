@@ -229,6 +229,9 @@
             <configuration>
               <mainClass>io.github.wssaidong.nacossync.cli.NksCliMain</mainClass>
               <imageName>nacos-kong-sync-cli</imageName>
+              <!-- spring-boot repackage 后 fat jar 把类嵌进 BOOT-INF/classes,
+                   native 编译必须直取 target/classes(Spring Boot 官方 native profile 同款配置) -->
+              <classesDirectory>${project.build.outputDirectory}</classesDirectory>
               <!-- 关闭 reachability 仓库:spring/tomcat/nacos 等服务端元数据不进客户端二进制,
                    反射配置单一来源 = 仓内 META-INF/native-image(this repo 提交的配置) -->
               <metadataRepository>
