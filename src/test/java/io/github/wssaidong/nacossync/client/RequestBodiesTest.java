@@ -44,10 +44,21 @@ class RequestBodiesTest {
         JsonNode body = RequestBodies.subscription()
                 .upstreamConfig("{\"slots\":100}")
                 .syncPolicy("{\"drain_sec\":30}")
+                .notifications(
+                        "[{\"url\":\"http://hook.example\",\"format\":\"dingtalk\",\"events\":[\"sync_failed\"]}]")
                 .build();
 
         assertThat(body.get("upstream_config").get("slots").asInt()).isEqualTo(100);
         assertThat(body.get("sync_policy").get("drain_sec").asInt()).isEqualTo(30);
+        assertThat(body.get("notifications").get(0).get("url").asText()).isEqualTo("http://hook.example");
+        assertThat(body.get("notifications").get(0).get("events").get(0).asText())
+                .isEqualTo("sync_failed");
+    }
+
+    @Test
+    void notificationsFieldIsOmittedWhenAbsent() {
+        JsonNode body = RequestBodies.subscription().name("demo").build();
+        assertThat(body.has("notifications")).isFalse();
     }
 
     @Test

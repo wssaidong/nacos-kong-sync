@@ -67,7 +67,8 @@ class SyncEngineTest {
                 source,
                 gateway,
                 metrics,
-                clock::get);
+                clock::get,
+                new RecordingAlerts());
     }
 
     @Test
@@ -668,7 +669,8 @@ class SyncEngineTest {
                 source,
                 gateway,
                 metrics,
-                new AtomicLong(1000)::get);
+                new AtomicLong(1000)::get,
+                new RecordingAlerts());
         engine.reconcileNow("demo-svc");
         assertThat(gateway.added)
                 .containsExactly(new FakeGateway.Added("nacos.reg-a.public.demo-svc", "10.0.0.1:9090", 100));
@@ -733,6 +735,10 @@ class SyncEngineTest {
         }
     }
 
+    private static String state(SyncEngine engine) {
+        return engine.status().services().get(0).state();
+    }
+
     private SyncEngine wildcardEngine(FakeSource source, FakeGateway gateway, AtomicLong clock) {
         Subscription wildcard = new Subscription(
                 "sub-wild",
@@ -748,7 +754,16 @@ class SyncEngineTest {
                 true);
         Registry registry = new Registry(
                 "reg-a", List.of("127.0.0.1:8848"), "2.x", RegistryTransport.POLL, 1, null, null, "/nacos", 5, false);
-        return new SyncEngine(wildcard, registry, kongCluster(false), Map.of(), source, gateway, metrics, clock::get);
+        return new SyncEngine(
+                wildcard,
+                registry,
+                kongCluster(false),
+                Map.of(),
+                source,
+                gateway,
+                metrics,
+                clock::get,
+                new RecordingAlerts());
     }
 
     private void drainAndRemove(SyncEngine engine, FakeGateway gateway, AtomicLong clock) throws Exception {
@@ -773,9 +788,5 @@ class SyncEngineTest {
     @FunctionalInterface
     private interface Check {
         boolean ok() throws Exception;
-    }
-
-    private static String state(SyncEngine engine) {
-        return engine.status().services().get(0).state();
     }
 }

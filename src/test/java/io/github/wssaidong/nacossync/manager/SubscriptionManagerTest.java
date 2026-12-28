@@ -26,6 +26,7 @@ import io.github.wssaidong.nacossync.store.ReplicationRuleRepository;
 import io.github.wssaidong.nacossync.store.SubscriptionRepository;
 import io.github.wssaidong.nacossync.sync.InstanceSource;
 import io.github.wssaidong.nacossync.sync.KongGateway;
+import io.github.wssaidong.nacossync.sync.RecordingAlerts;
 import io.github.wssaidong.nacossync.sync.SubscriptionStatus;
 import io.github.wssaidong.nacossync.sync.SyncEngine;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -51,6 +52,7 @@ class SubscriptionManagerTest {
     private ReplicationRuleRepository replicationRules;
     private SyncEngineFactory engineFactory;
     private SubscriptionManager manager;
+    private final RecordingAlerts alerts = new RecordingAlerts();
 
     private final Map<String, TestSource> sources = new LinkedHashMap<>();
     private final Map<String, TestGateway> gateways = new LinkedHashMap<>();
@@ -62,7 +64,8 @@ class SubscriptionManagerTest {
         kongClusters = mock(KongClusterRepository.class);
         replicationRules = mock(ReplicationRuleRepository.class);
         engineFactory = mock(SyncEngineFactory.class);
-        manager = new SubscriptionManager(subscriptions, registries, kongClusters, replicationRules, engineFactory);
+        manager = new SubscriptionManager(
+                subscriptions, registries, kongClusters, replicationRules, engineFactory, alerts);
         when(engineFactory.create(any(), any(), any(), any())).thenAnswer(invocation -> {
             Subscription subscription = invocation.getArgument(0);
             KongCluster cluster = invocation.getArgument(2);
@@ -78,7 +81,8 @@ class SubscriptionManagerTest {
                     source,
                     gateway,
                     new SyncMetrics(new SimpleMeterRegistry()),
-                    System::nanoTime);
+                    System::nanoTime,
+                    alerts);
         });
     }
 

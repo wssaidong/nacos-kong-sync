@@ -16,6 +16,7 @@ class FakeSource implements InstanceSource {
     final Map<String, List<Instance>> instancesByService = new LinkedHashMap<>();
     final List<String> unwatched = new CopyOnWriteArrayList<>();
     RuntimeException failure;
+    Error fatalFailure;
     int listCalls;
     final List<String> watched = new CopyOnWriteArrayList<>();
     final Map<String, Consumer<String>> callbacks = new LinkedHashMap<>();
@@ -30,6 +31,9 @@ class FakeSource implements InstanceSource {
     @Override
     public List<Instance> listInstances(String service) {
         listCalls++;
+        if (fatalFailure != null) {
+            throw fatalFailure;
+        }
         if (failure != null) {
             throw failure;
         }

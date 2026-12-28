@@ -23,6 +23,7 @@ import io.github.wssaidong.nacossync.domain.Target;
 import io.github.wssaidong.nacossync.domain.TargetOverride;
 import io.github.wssaidong.nacossync.domain.UpstreamConfig;
 import io.github.wssaidong.nacossync.domain.UpstreamInfo;
+import io.github.wssaidong.nacossync.domain.WebhookEndpoint;
 import io.github.wssaidong.nacossync.kong.KongAdminClient;
 import io.github.wssaidong.nacossync.kong.KongException;
 import io.github.wssaidong.nacossync.manager.SubscriptionManager;
@@ -405,6 +406,7 @@ public class SubscriptionService {
         SyncPolicy syncPolicy = request.syncPolicy() != null
                 ? request.syncPolicy().toDomain()
                 : (existing == null ? SyncPolicy.DEFAULT : existing.syncPolicy());
+        List<WebhookEndpoint> notifications = resolveNotifications(request, existing);
         return new Subscription(
                 name,
                 identity.kongCluster(),
@@ -417,7 +419,18 @@ public class SubscriptionService {
                 emptyGraceSec,
                 enabled,
                 plan.discoverAll(),
-                syncPolicy);
+                syncPolicy,
+                notifications);
+    }
+
+    /** 通知配置(issue 29):请求携带 notifications 即整体替换,未携带保持既有;缺省为空列表。 */
+    private static List<WebhookEndpoint> resolveNotifications(SubscriptionRequest request, Subscription existing) {
+        if (request.notifications() != null) {
+            return request.notifications().stream()
+                    .map(ApiModels.WebhookEndpointView::toDomain)
+                    .toList();
+        }
+        return existing == null ? List.of() : existing.notifications();
     }
 
     private static Identity resolveIdentity(SubscriptionRequest request, Subscription existing) {

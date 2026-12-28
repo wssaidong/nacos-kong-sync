@@ -163,6 +163,23 @@ class NksCliTest {
     }
 
     @Test
+    void subscriptionNotificationsOptionPassesThroughAsJson() throws Exception {
+        enqueue("{\"success\":true,\"code\":0,\"data\":{\"name\":\"demo\"}}");
+
+        assertThat(run(
+                        "subscription",
+                        "update",
+                        "demo",
+                        "--notifications",
+                        "[{\"url\":\"http://hook.example\",\"format\":\"wecom\"}]"))
+                .isZero();
+
+        RecordedRequest request = server.takeRequest();
+        assertThat(request.getBody().readUtf8())
+                .contains("\"notifications\":[{\"url\":\"http://hook.example\",\"format\":\"wecom\"}]");
+    }
+
+    @Test
     void subscriptionDeletePassesCleanupFlags() throws Exception {
         enqueue("{\"success\":true,\"code\":0,\"data\":{\"subscription\":\"demo\",\"deleted\":[]}}");
 

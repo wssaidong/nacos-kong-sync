@@ -27,6 +27,9 @@ final class ServiceRuntime {
     long emptyConfirmed = -1;
     long drainStartedAt = -1;
     Instant lastUpstreamDriftAt;
+    int consecutiveFailures;
+    boolean desiredSeen;
+    boolean clearedNotified;
 
     ServiceRuntime(String service, String upstream) {
         this.service = service;

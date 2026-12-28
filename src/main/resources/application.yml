@@ -30,6 +30,10 @@ nks:
   secret-dir: ${NKS_SECRET_DIR:}
   list-ttl-sec: ${NKS_LIST_TTL_SEC:60}
   max-target-events: ${NKS_MAX_TARGET_EVENTS:10000}
+  notifications:
+    queue-capacity: ${NKS_NOTIFICATIONS_QUEUE_CAPACITY:1024}
+    timeout-sec: ${NKS_NOTIFICATIONS_TIMEOUT_SEC:5}
+    silent-window-sec: ${NKS_NOTIFICATIONS_SILENT_WINDOW_SEC:300}
 
 logging:
   level:

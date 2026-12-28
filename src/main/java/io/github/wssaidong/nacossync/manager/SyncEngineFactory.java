@@ -8,6 +8,7 @@ import io.github.wssaidong.nacossync.domain.SyncPolicy;
 import io.github.wssaidong.nacossync.kong.KongAdminClient;
 import io.github.wssaidong.nacossync.metrics.SyncMetrics;
 import io.github.wssaidong.nacossync.naming.ServiceUpstreams;
+import io.github.wssaidong.nacossync.notify.AlertNotifier;
 import io.github.wssaidong.nacossync.registry.NacosCredentials;
 import io.github.wssaidong.nacossync.registry.NacosInstanceSource;
 import io.github.wssaidong.nacossync.registry.NacosNotifier;
@@ -35,18 +36,21 @@ public class SyncEngineFactory {
     private final SyncMetrics metrics;
     private final TargetEventRepository targetEvents;
     private final NksProperties properties;
+    private final AlertNotifier alertNotifier;
 
     public SyncEngineFactory(
             NacosNotifierFactory notifierFactory,
             SecretLookup secrets,
             SyncMetrics metrics,
             TargetEventRepository targetEvents,
-            NksProperties properties) {
+            NksProperties properties,
+            AlertNotifier alertNotifier) {
         this.notifierFactory = notifierFactory;
         this.secrets = secrets;
         this.metrics = metrics;
         this.targetEvents = targetEvents;
         this.properties = properties;
+        this.alertNotifier = alertNotifier;
     }
 
     public SyncEngine create(
@@ -61,7 +65,8 @@ public class SyncEngineFactory {
                 cluster.name(),
                 resolved,
                 properties.getMaxTargetEvents());
-        return new SyncEngine(effective, registry, cluster, resolved, source, gateway, metrics, System::nanoTime);
+        return new SyncEngine(
+                effective, registry, cluster, resolved, source, gateway, metrics, System::nanoTime, alertNotifier);
     }
 
     private static Subscription withPolicy(Subscription subscription, SyncPolicy policyOverride) {
@@ -80,7 +85,8 @@ public class SyncEngineFactory {
                 subscription.emptyGraceSec(),
                 subscription.enabled(),
                 subscription.discoverAll(),
-                policyOverride);
+                policyOverride,
+                subscription.notifications());
     }
 
     /** 按 registry.type 装配实例来源(issue 13):nacos 走 Nacos SDK 通道,http 走通用 HTTP 端点。 */
