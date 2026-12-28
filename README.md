@@ -299,7 +299,7 @@ Console source lives in `src/main/resources/static/` (`index.html`, `assets/app.
 
 ## Grafana dashboard
 
-The application exposes Prometheus metrics at `/actuator/prometheus` (protected by the same `X-API-Key`). The bundled Grafana dashboard (29 panels in six groups: sync loop, consistency, target changes, events, health, engine) is shipped in the Helm chart at `charts/nacos-kong-sync/files/grafana-dashboard.json`.
+The application exposes Prometheus metrics at `/actuator/prometheus` (protected by the same `X-API-Key`). The bundled Grafana dashboard (34 panels in seven groups: sync loop, consistency, target changes, events, health, engine) is shipped in the Helm chart at `charts/nacos-kong-sync/files/grafana-dashboard.json`.
 
 **Path 1 — kube-prometheus-stack sidecar (recommended in cluster):** the chart can render the dashboard as a ConfigMap labeled `grafana_dashboard: "1"`. With `grafana-sidecar` dashboards enabled and `sidecar.dashboards.enabled=true` + `sidecar.dashboards.label=grafana_dashboard`, the sidecar auto-loads ConfigMaps carrying that label **from the Grafana namespace** (`sidecar.dashboards.searchNamespace` controls scope). Enable via:
 
