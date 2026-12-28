@@ -6,6 +6,8 @@ import io.github.wssaidong.nacossync.api.ApiModels.CleanupUpstreamView;
 import io.github.wssaidong.nacossync.api.ApiModels.CleanupWarningView;
 import io.github.wssaidong.nacossync.api.ApiModels.ReplicationTargetRequest;
 import io.github.wssaidong.nacossync.api.ApiModels.ReplicationTargetView;
+import io.github.wssaidong.nacossync.api.ApiModels.ResumeRequest;
+import io.github.wssaidong.nacossync.api.ApiModels.ResumeView;
 import io.github.wssaidong.nacossync.api.ApiModels.SubscriptionCleanupView;
 import io.github.wssaidong.nacossync.api.ApiModels.SubscriptionRequest;
 import io.github.wssaidong.nacossync.api.ApiModels.SubscriptionView;
@@ -125,6 +127,7 @@ public class SubscriptionService {
 
     public SubscriptionView update(String name, SubscriptionRequest request) {
         Subscription existing = find(name);
+        requireNotCleaningFailed(name);
         Validators.resourceName(request.name() == null ? name : request.name(), "name");
         if (request.name() != null && !name.equals(request.name())) {
             throw ApiException.badRequest("subscription name cannot be changed");
@@ -146,6 +149,7 @@ public class SubscriptionService {
 
     public void delete(String name) {
         find(name);
+        requireNotCleaningFailed(name);
         replicationRules.deleteBySubscription(name);
         subscriptions.delete(name);
         manager.remove(name);
@@ -158,6 +162,7 @@ public class SubscriptionService {
      * 再走 ownership 校验 + dry-run + 引用检查三道防护清 Kong,先删 Targets 再删 Upstream;
      * dryRun=true 只返回将删清单不执行、也不停引擎;清理成功才删除本地绑定,失败可重试。
      * 复制规则(issue 27):主集群与所有规则集群逐一遍历,任一失败即中止、整单可重试,语义与单目标一致。
+     * 清理失败(issue 34 方案 A):引擎停止、绑定保留,订阅显式进入 cleaning_failed,等待 resume 决策。
      */
     public SubscriptionCleanupView deleteWithCleanup(String name, boolean cleanup, boolean dryRun) {
         if (!cleanup) {
@@ -173,12 +178,19 @@ public class SubscriptionService {
         List<CleanupUpstreamView> deleted = new ArrayList<>();
         List<CleanupSkippedView> skipped = new ArrayList<>();
         List<CleanupWarningView> warnings = new ArrayList<>();
-        for (KongCluster cluster : targets) {
-            CleanupTargetView report = cleanupUpstreams(subscription, cluster, dryRun);
-            perTarget.add(report);
-            deleted.addAll(report.deleted());
-            skipped.addAll(report.skipped());
-            warnings.addAll(report.warnings());
+        try {
+            for (KongCluster cluster : targets) {
+                CleanupTargetView report = cleanupUpstreams(subscription, cluster, dryRun);
+                perTarget.add(report);
+                deleted.addAll(report.deleted());
+                skipped.addAll(report.skipped());
+                warnings.addAll(report.warnings());
+            }
+        } catch (ApiException e) {
+            if (!dryRun) {
+                subscriptions.markCleaningFailed(name);
+            }
+            throw e;
         }
         if (!dryRun) {
             replicationRules.deleteBySubscription(name);
@@ -188,6 +200,56 @@ public class SubscriptionService {
         }
         return new SubscriptionCleanupView(
                 subscription.name(), dryRun, deleted, skipped, warnings, targets.size() > 1 ? perTarget : null);
+    }
+
+    /**
+     * 清理失败恢复(issue 34 方案 A):action 二选一。
+     * resume_sync 清除 cleaning_failed 并重启引擎(保留绑定),幂等:常规订阅上是空操作;
+     * continue_cleanup 重试清理直到完成,幂等:失败后可反复重试,成功即删除订阅。
+     */
+    public ResumeView resume(String name, ResumeRequest request) {
+        find(name);
+        String action = request == null ? null : request.action();
+        switch (action == null ? "" : action) {
+            case "resume_sync" -> {
+                boolean wasCleaningFailed = isCleaningFailed(name);
+                subscriptions.clearCleaningState(name);
+                if (wasCleaningFailed) {
+                    manager.reload(name);
+                }
+                audit.log("resume_subscription", name, "ok");
+                SubscriptionStatus status = manager.status(name)
+                        .orElseThrow(() -> ApiException.notFound("subscription [" + name + "] not found"));
+                return new ResumeView("resume_sync", status, null);
+            }
+            case "continue_cleanup" -> {
+                if (isCleaningFailed(name)) {
+                    SubscriptionCleanupView report = deleteWithCleanup(name, true, false);
+                    audit.log("resume_subscription", name, "ok");
+                    return new ResumeView("continue_cleanup", null, report);
+                }
+                throw ApiException.conflict("subscription [" + name + "] is not in cleaning_failed state; use "
+                        + "DELETE /api/v1/subscriptions/" + name + "?cleanup=true to delete with cleanup");
+            }
+            default -> throw ApiException.badRequest("action must be \"resume_sync\" or \"continue_cleanup\"");
+        }
+    }
+
+    private boolean isCleaningFailed(String name) {
+        return subscriptions
+                .findState(name)
+                .map(SubscriptionRepository.STATE_CLEANING_FAILED::equals)
+                .orElse(false);
+    }
+
+    /** AC(issue 34):cleaning_failed 订阅的常规操作明确拒绝并指引 resume 两条路径。 */
+    private void requireNotCleaningFailed(String name) {
+        if (isCleaningFailed(name)) {
+            throw ApiException.conflict("subscription [" + name + "] is in cleaning_failed state: cleanup failed and "
+                    + "sync engines are stopped. Call POST /api/v1/subscriptions/" + name + "/resume with "
+                    + "{\"action\":\"resume_sync\"} to keep the binding and resume sync, or {\"action\":"
+                    + "\"continue_cleanup\"} to finish the cleanup and delete");
+        }
     }
 
     /** 主集群在前、规则集群按名排序在后;规则指向的集群记录缺失时跳过并告警。 */

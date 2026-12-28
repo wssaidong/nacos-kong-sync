@@ -724,6 +724,7 @@ public class SyncEngine implements AutoCloseable {
     /** 状态严重度(设计第 13 节),订阅管理器跨目标聚合时复用(issue 27)。 */
     public static int stateSeverity(String state) {
         return switch (state) {
+            case "cleaning_failed" -> 8;
             case "error" -> 7;
             case "unconfigured" -> 6;
             case "disabled" -> 5;

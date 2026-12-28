@@ -200,6 +200,26 @@ class NksCliTest {
     }
 
     @Test
+    void subscriptionResumePostsAction() throws Exception {
+        enqueue("{\"success\":true,\"code\":0,\"data\":{\"action\":\"continue_cleanup\",\"cleanup\":{}}}");
+
+        assertThat(run("subscription", "resume", "demo", "--action", "continue_cleanup"))
+                .isZero();
+
+        RecordedRequest request = server.takeRequest();
+        assertThat(request.getMethod()).isEqualTo("POST");
+        assertThat(request.getPath()).isEqualTo("/api/v1/subscriptions/demo/resume");
+        assertThat(request.getBody().readUtf8()).contains("\"action\":\"continue_cleanup\"");
+        assertThat(stdout()).contains("continue_cleanup");
+    }
+
+    @Test
+    void subscriptionResumeRejectsMissingAction() {
+        assertThat(run("subscription", "resume", "demo")).isNotZero();
+        assertThat(stderr()).isNotBlank();
+    }
+
+    @Test
     void subscriptionStatusEventsSyncHitSubPaths() throws Exception {
         enqueue("{\"success\":true,\"code\":0,\"data\":{\"name\":\"demo\"}}");
         enqueue("{\"success\":true,\"code\":0,\"data\":{\"items\":[],\"total\":0}}");

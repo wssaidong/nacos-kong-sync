@@ -23,6 +23,7 @@ import tools.jackson.databind.JsonNode;
             SubscriptionCli.CreateCmd.class,
             SubscriptionCli.UpdateCmd.class,
             SubscriptionCli.DeleteCmd.class,
+            SubscriptionCli.ResumeCmd.class,
             SubscriptionCli.StatusCmd.class,
             SubscriptionCli.EventsCmd.class,
             SubscriptionCli.SyncCmd.class,
@@ -213,6 +214,35 @@ public class SubscriptionCli {
         @Override
         public void run() {
             NksCli.printJson(spec, root().client().deleteSubscription(name, cleanup, dryRun));
+        }
+
+        private NksCli root() {
+            return (NksCli) spec.root().userObject();
+        }
+    }
+
+    /** 清理失败恢复(issue 34 方案 A):resume_sync 恢复同步保留绑定,continue_cleanup 继续清理直到删除。 */
+    @Command(name = "resume", description = "恢复 cleaning_failed 状态的订阅。")
+    static final class ResumeCmd implements Runnable {
+
+        @Spec
+        CommandSpec spec;
+
+        @Mixin
+        CliHelp help = new CliHelp();
+
+        @Parameters(paramLabel = "NAME", description = "订阅名。")
+        String name;
+
+        @Option(
+                names = "--action",
+                required = true,
+                description = "恢复动作:resume_sync(重启引擎继续同步,保留绑定)或 continue_cleanup(继续清理直到完成并删除)。")
+        String action;
+
+        @Override
+        public void run() {
+            NksCli.printJson(spec, root().client().resumeSubscription(name, action));
         }
 
         private NksCli root() {

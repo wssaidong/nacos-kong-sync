@@ -1,5 +1,6 @@
 package io.github.wssaidong.nacossync.api;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import io.github.wssaidong.nacossync.domain.InstanceFilter;
 import io.github.wssaidong.nacossync.domain.KongCluster;
 import io.github.wssaidong.nacossync.domain.Registry;
@@ -508,6 +509,13 @@ public final class ApiModels {
     }
 
     public record TriggeredView(List<String> triggered) {}
+
+    /** 清理失败恢复请求(issue 34 方案 A):action 二选一,resume_sync 恢复同步保留绑定,continue_cleanup 继续清理直到完成。 */
+    public record ResumeRequest(String action) {}
+
+    /** 清理失败恢复结果:resume_sync 返回恢复后的状态,continue_cleanup 返回清理报告,二者必有一空。 */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record ResumeView(String action, SubscriptionStatus status, SubscriptionCleanupView cleanup) {}
 
     /** 解绑清理报告(issue 22):deleted 为已删/将删清单,skipped 为被 Kong Service 引用跳过,warnings 为非本工具命名规范;targets 为按集群明细(issue 27),单目标订阅为 null 保持既有结构。 */
     public record SubscriptionCleanupView(

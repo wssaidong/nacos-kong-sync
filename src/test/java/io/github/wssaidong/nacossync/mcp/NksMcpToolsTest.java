@@ -57,6 +57,7 @@ class NksMcpToolsTest {
                         "subscription_create",
                         "subscription_update",
                         "subscription_delete",
+                        "subscription_resume",
                         "subscription_status",
                         "subscription_events",
                         "subscription_sync",
@@ -124,6 +125,19 @@ class NksMcpToolsTest {
         CallToolResult result = call("subscription_delete", Map.of("name", "demo", "cleanup", true, "dryRun", true));
 
         assertThat(server.takeRequest().getPath()).isEqualTo("/api/v1/subscriptions/demo?cleanup=true&dryRun=true");
+        assertThat(result.isError()).isNotEqualTo(Boolean.TRUE);
+    }
+
+    @Test
+    void resumeToolSendsAction() throws Exception {
+        enqueue("{\"success\":true,\"code\":0,\"data\":{\"action\":\"resume_sync\",\"status\":{}}}");
+
+        CallToolResult result = call("subscription_resume", Map.of("name", "demo", "action", "resume_sync"));
+
+        RecordedRequest request = server.takeRequest();
+        assertThat(request.getMethod()).isEqualTo("POST");
+        assertThat(request.getPath()).isEqualTo("/api/v1/subscriptions/demo/resume");
+        assertThat(request.getBody().readUtf8()).contains("\"action\":\"resume_sync\"");
         assertThat(result.isError()).isNotEqualTo(Boolean.TRUE);
     }
 

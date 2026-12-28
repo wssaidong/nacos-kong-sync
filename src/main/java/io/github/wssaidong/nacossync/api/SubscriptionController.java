@@ -73,6 +73,12 @@ public class SubscriptionController {
         return ApiResponses.ok(service.trigger(name, request));
     }
 
+    @PostMapping("/{name}/resume")
+    public ResponseEntity<ApiResponse<ApiModels.ResumeView>> resume(
+            @PathVariable String name, @RequestBody(required = false) ApiModels.ResumeRequest request) {
+        return ApiResponses.ok(service.resume(name, request));
+    }
+
     @GetMapping("/{name}/status")
     public ResponseEntity<ApiResponse<SubscriptionStatus>> status(@PathVariable String name) {
         return ApiResponses.ok(service.status(name));

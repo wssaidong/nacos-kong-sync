@@ -143,6 +143,11 @@ public class SubscriptionManager {
     }
 
     public Optional<SubscriptionStatus> status(String name) {
+        if (isCleaningFailed(name)) {
+            return subscriptions
+                    .findByName(name)
+                    .map(subscription -> staticStatus(subscription, SubscriptionRepository.STATE_CLEANING_FAILED));
+        }
         List<SyncEngine> targetEngines = enginesFor(name);
         if (!targetEngines.isEmpty()) {
             return Optional.of(aggregatedStatus(name, targetEngines));
@@ -213,6 +218,11 @@ public class SubscriptionManager {
 
     @SuppressWarnings("IllegalCatch")
     private void startEngines(String name, long delayMs) {
+        if (isCleaningFailed(name)) {
+            // 清理失败的订阅引擎保持停止,等待 resume 决策;重启进程也不静默恢复同步(issue 34)
+            LOGGER.warn("subscription [{}] is in cleaning_failed state, engines stay stopped until resumed", name);
+            return;
+        }
         Optional<Subscription> found = subscriptions.findByName(name);
         if (found.isEmpty()) {
             return;
@@ -302,6 +312,13 @@ public class SubscriptionManager {
         }
     }
 
+    private boolean isCleaningFailed(String name) {
+        return subscriptions
+                .findState(name)
+                .map(SubscriptionRepository.STATE_CLEANING_FAILED::equals)
+                .orElse(false);
+    }
+
     private void stopOne(EngineKey key) {
         SyncEngine engine = engines.remove(key);
         if (engine != null) {
@@ -325,8 +342,13 @@ public class SubscriptionManager {
     }
 
     private SubscriptionStatus disabledOrPendingStatus(Subscription subscription) {
+        return staticStatus(
+                subscription, subscription.enabled() ? ServiceState.PENDING.code() : ServiceState.DISABLED.code());
+    }
+
+    /** 引擎不在跑时的静态状态视图:订阅级与每个服务都标同一状态,targets 沿用规则集群。 */
+    private SubscriptionStatus staticStatus(Subscription subscription, String state) {
         Map<String, String> resolved = ServiceUpstreams.resolve(subscription, subscription.registry());
-        String state = subscription.enabled() ? ServiceState.PENDING.code() : ServiceState.DISABLED.code();
         List<ServiceStatus> services = new ArrayList<>();
         for (Map.Entry<String, String> entry : resolved.entrySet()) {
             services.add(new ServiceStatus(

@@ -329,6 +329,53 @@ paths:
           $ref: '#/components/responses/Error'
         '404':
           $ref: '#/components/responses/Error'
+  /api/v1/subscriptions/{name}/resume:
+    parameters:
+      - $ref: '#/components/parameters/Name'
+    post:
+      summary: 恢复 cleaning_failed 状态的订阅(issue 34 方案 A)
+      description: |
+        action 二选一:
+        - resume_sync: 清除 cleaning_failed 并重启同步引擎,保留绑定;常规订阅上为幂等空操作
+        - continue_cleanup: 重试清理直到完成并删除订阅;失败时订阅保持 cleaning_failed 可再次重试
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [resume_sync, continue_cleanup]
+      responses:
+        '200':
+          description: 恢复成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: {type: boolean}
+                  code: {type: integer}
+                  message: {type: string, nullable: true}
+                  data:
+                    type: object
+                    properties:
+                      action: {type: string, enum: [resume_sync, continue_cleanup]}
+                      status:
+                        $ref: '#/components/schemas/SubscriptionStatus'
+                      cleanup:
+                        $ref: '#/components/schemas/SubscriptionCleanupReport'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
   /api/v1/subscriptions/{name}/status:
     parameters:
       - $ref: '#/components/parameters/Name'
@@ -684,7 +731,7 @@ components:
         upstream: {type: string}
         state:
           type: string
-          enum: [pending, synced, empty, drained, error, unconfigured, disabled]
+          enum: [pending, synced, empty, drained, error, unconfigured, disabled, cleaning_failed]
         reason: {type: string, nullable: true, description: 'no_instances / all_unhealthy / all_disabled / all_filtered / readonly'}
         desired:
           type: array
@@ -704,7 +751,7 @@ components:
         name: {type: string}
         state:
           type: string
-          enum: [pending, synced, empty, drained, error, unconfigured, disabled]
+          enum: [pending, synced, empty, drained, error, unconfigured, disabled, cleaning_failed]
         services:
           type: array
           items:
