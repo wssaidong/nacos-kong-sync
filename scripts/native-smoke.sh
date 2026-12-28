@@ -130,9 +130,17 @@ echo "== MCP stdio: initialize / tools/list / tools/call"
     '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"registry_notify","arguments":{"name":"smoke-registry","services":["demo.a"]}}}'
   sleep 3
 } | "${LAUNCH[@]}" --mcp --server "http://127.0.0.1:$PORT" --api-key smoke \
-  > "$TMP/mcp.out" 2> "$TMP/mcp.err"
+  > "$TMP/mcp.out" 2> "$TMP/mcp.err" || {
+  echo "smoke: mcp 进程非零退出" >&2
+  echo "--- stderr:" >&2
+  tail -40 "$TMP/mcp.err" >&2
+  echo "--- stdout:" >&2
+  cat "$TMP/mcp.out" >&2
+  exit 1
+}
 
-python3 - "$TMP/mcp.out" <<'PY'
+MCP_OK=1
+python3 - "$TMP/mcp.out" <<'PY' || MCP_OK=0
 import json
 import sys
 
@@ -156,5 +164,12 @@ assert "error" not in r3, r3
 assert not r3["result"].get("isError", False), r3
 print("mcp ok")
 PY
+if [ "$MCP_OK" -eq 0 ]; then
+  echo "--- mcp 断言失败,stderr:" >&2
+  tail -40 "$TMP/mcp.err" >&2
+  echo "--- stdout:" >&2
+  cat "$TMP/mcp.out" >&2
+  exit 1
+fi
 
 echo "smoke ok"
