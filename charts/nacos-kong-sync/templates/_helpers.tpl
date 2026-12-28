@@ -104,4 +104,9 @@ Validate chart invariants early so misconfiguration fails at render time.
 {{- if and (not .Values.image.repository) -}}
 {{- fail "image.repository must not be empty" -}}
 {{- end -}}
+{{- range $i, $w := .Values.notifications.webhooks -}}
+{{- if and (not $w.url) (not $.Values.notifications.webhooksExistingSecret) -}}
+{{- fail (printf "notifications.webhooks[%d].url is empty: set url or webhooksExistingSecret" (int $i)) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}

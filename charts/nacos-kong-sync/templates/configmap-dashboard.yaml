@@ -1,0 +1,21 @@
+{{- if .Values.grafanaDashboard.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ default (printf "%s-dashboard" (include "nacos-kong-sync.fullname" .)) .Values.grafanaDashboard.name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "nacos-kong-sync.labels" . | nindent 4 }}
+    grafana_dashboard: "1"
+    {{- with .Values.grafanaDashboard.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  annotations:
+    {{- with .Values.grafanaDashboard.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+data:
+  nacos-kong-sync.json: |-
+    {{- $content := .Values.grafanaDashboard.content | default (.Files.Get "files/grafana-dashboard.json") -}}
+    {{- $content | nindent 4 }}
+{{- end }}

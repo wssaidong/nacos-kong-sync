@@ -262,6 +262,35 @@ Claude Code 配置示例（`~/.claude.json` 的 `mcpServers` 或项目 `.mcp.jso
 
 控制台源码位于 `src/main/resources/static/`（`index.html`、`assets/app.js`、`assets/api.js`、`assets/ui.js`、`assets/styles.css`、`favicon.svg`）。API Key 只会通过请求头 `X-API-Key` 发给本服务，不会写入页面 HTML 或日志。
 
+## Grafana dashboard
+
+应用在 `/actuator/prometheus`（同 `X-API-Key` 保护）暴露 Prometheus 指标。仓库随附的 Grafana dashboard（29 个面板，六组：同步循环 / 一致性 / Target 变更 / 事件量 / 健康度 / 引擎状态）放在 Helm Chart 的 `charts/nacos-kong-sync/files/grafana-dashboard.json`。
+
+**路径 1 —— kube-prometheus-stack sidecar（集群内推荐）**：Chart 可把 dashboard 渲染成带 `grafana_dashboard: "1"` 标注的 ConfigMap；Grafana 开启 `sidecar.dashboards.enabled=true` 且 `sidecar.dashboards.label=grafana_dashboard` 时，sidecar 会自动加载带该标注的 ConfigMap（默认只扫 **Grafana 所在 namespace**，可用 `sidecar.dashboards.searchNamespace` 扩大）。开启方式：
+
+```console
+helm upgrade --install nacos-kong-sync charts/nacos-kong-sync \
+  --set grafanaDashboard.enabled=true
+```
+
+**路径 2 —— 手动导入**：在 Grafana（9+）**Dashboards → New → Import** 导入 `charts/nacos-kong-sync/files/grafana-dashboard.json`，按提示选择抓取本应用的 Prometheus 数据源，并按需选择 `subscription` 模板变量。
+
+**验证**：开启后检查 ConfigMap 与 sidecar 加载：
+
+```console
+kubectl get configmap <release>-dashboard -o jsonpath='{.metadata.labels.grafana_dashboard}{"\n"}{.data}{"\n"}' | head
+```
+
+然后在 Grafana 的 **Dashboards → Nacos Kong Sync** 找到仪表盘，用 `subscription` 模板变量过滤单个或多个订阅。
+
+以下截图来自真实运行的演示环境（Prometheus 2.53 抓取应用，Grafana 11.4，真实同步循环含实例上下线）：
+
+![同步循环与一致性](docs/images/grafana-sync-loop.jpeg)
+
+![Target 变更与事件量](docs/images/grafana-target-changes.jpeg)
+
+![健康度与引擎状态](docs/images/grafana-engine.jpeg)
+
 ## 文档
 
 - 设计开工依据：[docs/design.md](docs/design.md)
