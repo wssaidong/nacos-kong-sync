@@ -1,5 +1,7 @@
 package io.github.wssaidong.nacossync.metrics;
 
+import io.github.wssaidong.nacossync.notify.QueuedAlertNotifier;
+import io.micrometer.core.instrument.FunctionCounter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
@@ -33,8 +35,24 @@ public class SyncMetrics {
         Timer.builder("nks.reconcile.duration")
                 .tag("subscription", subscription)
                 .tag("registry", registryName)
+                // 客户端分位近似(0.5/0.95/0.99),明确不开 bucket histogram,避免 series 膨胀(issue 47)
+                .publishPercentiles(0.5, 0.95, 0.99)
                 .register(registry)
                 .record(durationNanos, TimeUnit.NANOSECONDS);
+    }
+
+    /** target 增/删/权重调整计数,operation ∈ added|removed|reweighted,按订阅分组可视化(issue 47)。 */
+    public void recordTargetChange(String subscription, String operation) {
+        registry.counter("nks.targets.changes", "subscription", subscription, "operation", operation)
+                .increment();
+    }
+
+    /** 告警队列深度 Gauge 与 dropped 计数接入 Micrometer;dropped 是单调值,以 FunctionCounter 适配(issue 47)。 */
+    public void bindNotifications(QueuedAlertNotifier notifier) {
+        Gauge.builder("nks.notifications.queue.size", notifier, QueuedAlertNotifier::queueSize)
+                .register(registry);
+        FunctionCounter.builder("nks.notifications.dropped", notifier, QueuedAlertNotifier::droppedCount)
+                .register(registry);
     }
 
     public void recordLastSuccess(String subscription, String registryName, double epochSeconds) {

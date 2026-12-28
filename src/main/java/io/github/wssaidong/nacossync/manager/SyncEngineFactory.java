@@ -61,6 +61,7 @@ public class SyncEngineFactory {
         KongGateway gateway = new RecordingKongGateway(
                 new KongAdminClient(cluster, secrets),
                 targetEvents,
+                metrics,
                 subscription.name(),
                 cluster.name(),
                 resolved,
