@@ -359,12 +359,19 @@ final class TestBackends {
         private List<Map<String, Object>> instanceList() {
             List<Map<String, Object>> list = new ArrayList<>();
             for (var instance : instances) {
-                list.add(Map.of(
-                        "ip", instance.ip(),
-                        "port", instance.port(),
-                        "weight", instance.weight(),
-                        "healthy", instance.healthy(),
-                        "enabled", instance.enabled()));
+                Map<String, Object> item = new java.util.HashMap<>();
+                item.put("ip", instance.ip());
+                item.put("port", instance.port());
+                item.put("weight", instance.weight());
+                item.put("healthy", instance.healthy());
+                item.put("enabled", instance.enabled());
+                if (instance.clusterName() != null) {
+                    item.put("clusterName", instance.clusterName());
+                }
+                if (!instance.metadata().isEmpty()) {
+                    item.put("metadata", instance.metadata());
+                }
+                list.add(item);
             }
             return list;
         }
