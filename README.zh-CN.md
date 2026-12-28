@@ -211,7 +211,7 @@ bin/nks cluster list
 
 `--mcp` 模式把同一套 REST 能力以 MCP tools 暴露给 AI 客户端（stdio transport，基于官方 `io.modelcontextprotocol` Java SDK 实现，与 Spring Boot 4.2 同源的 Jackson 3）。该模式只起 stdio 工具循环：不启动 web/reconciler，不读写数据目录，不触碰 `.nks-lock`，nks 主实例照常独立运行——AI 客户端按会话启停 MCP 进程不影响对账单例。
 
-工具面（11 个，与 CLI 一一对应）：`subscription_list` / `subscription_get` / `subscription_create` / `subscription_update` / `subscription_delete`（`cleanup`、`dryRun` 入参）/ `subscription_status` / `subscription_events` / `subscription_sync`、`registry_list` / `registry_notify`、`kong_cluster_list`。上游不可达或鉴权失败时，工具返回可读 error 结果，进程不崩溃、不挂死。
+工具面（15 个，与 CLI 一一对应）：`subscription_list` / `subscription_get` / `subscription_create` / `subscription_update` / `subscription_delete`（`cleanup`、`dryRun` 入参）/ `subscription_targets_list` / `subscription_targets_add` / `subscription_targets_update` / `subscription_targets_remove`（多集群复制目标）/ `subscription_status` / `subscription_events` / `subscription_sync`、`registry_list` / `registry_notify`、`kong_cluster_list`。上游不可达或鉴权失败时，工具返回可读 error 结果，进程不崩溃、不挂死。
 
 Claude Code 配置示例（`~/.claude.json` 的 `mcpServers` 或项目 `.mcp.json`，复制即用）：
 
