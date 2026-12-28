@@ -2,6 +2,22 @@
 
 本文件记录所有对用户有影响的变更。格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## [0.7.0] - 2026-12-28
+
+### Added
+
+- 清理失败显式化与恢复路径（issue #34）：`cleanup=true` 清理失败后订阅进入显式 `cleaning_failed` 状态（状态页/CLI/MCP 一致可见），消除"绑定在、同步停"的灰色地带；新增 `POST /api/v1/subscriptions/{name}/resume`，`action=resume_sync` 恢复同步保留绑定（常规订阅幂等空操作）、`action=continue_cleanup` 继续清理直到完成（失败可重试）；`cleaning_failed` 下 update/普通 delete 返回 409 并附 resume 指引；进程重启不静默恢复。CLI `subscription resume`、MCP `subscription_resume`（工具面 15→16）。SQLite V10 迁移新增可空 `state` 列，旧行 NULL 零影响。
+- Grafana dashboard 随 Chart 发布（issue #30）：29 面板六组视图（同步循环成功率/时延、Nacos↔Kong 一致性差异、target 变更率、事件量、Kong/注册中心健康、引擎状态），`grafanaDashboard.enabled` values 开关（默认关，开启即渲染带 `grafana_dashboard: "1"` 标注的 ConfigMap，兼容 kube-prometheus-stack sidecar 自动发现）+ 手动导入两条路径；指标名与源码 Micrometer 注册逐一对应。同时补齐 `notifications.*` 全局 values 透出（queueCapacity/timeoutSec/silentWindowSec/webhooks，webhook 支持 existingSecret 引用，token 不进 release history）。
+- Web 控制台拓扑视图（issue #33）：订阅详情新增"拓扑视图"标签页，SVG 三层映射（订阅 → Nacos 实例 → Kong upstream/targets），三色状态高亮（在线绿 / 排空黄 / 漂移红），2 秒节流轮询现有 status API，零前端依赖。
+
+### Changed
+
+- README MCP 工具清单修正（issue #42）：11 → 16（补 `subscription_targets_*` 四个与 `subscription_resume`），双语同步。
+
+### Compatibility
+
+- 无破坏性变更。V10 新列可空、既有数据零迁移影响；Chart 新 values（grafanaDashboard/notifications）全部有默认值，不设置时行为不变；控制台仅新增标签页，既有页面不变。
+
 ## [0.6.0] - 2026-12-28
 
 ### Added
