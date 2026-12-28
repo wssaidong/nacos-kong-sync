@@ -122,22 +122,43 @@ grep -q "^ok$" <<< "$NOTIFY_OUT"
 
 echo "== MCP stdio: initialize / tools/list / tools/call"
 # 尾部 sleep:避免 EOF 与最后一个请求的处理竞态(EOF 即触发 server 关闭)。
-{
-  printf '%s\n' \
+# watchdog:挂死时强杀,保证冒烟可退出(macos 无 timeout 命令)。
+dump_mcp_diag() {
+  echo "--- stderr(head 60 + tail 80):" >&2
+  head -60 "$TMP/mcp.err" >&2
+  echo "...(略)..." >&2
+  tail -80 "$TMP/mcp.err" >&2
+  echo "--- stdout(逐行 repr):" >&2
+  python3 - "$TMP/mcp.out" >&2 <<'PY'
+import sys
+
+for i, l in enumerate(open(sys.argv[1]).read().splitlines()):
+    print(i, repr(l[:400]))
+PY
+}
+
+( printf '%s\n' \
     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}' \
     '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
     '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
     '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"registry_notify","arguments":{"name":"smoke-registry","services":["demo.a"]}}}'
-  sleep 3
-} | "${LAUNCH[@]}" --mcp --server "http://127.0.0.1:$PORT" --api-key smoke \
-  > "$TMP/mcp.out" 2> "$TMP/mcp.err" || {
-  echo "smoke: mcp 进程非零退出" >&2
-  echo "--- stderr:" >&2
-  tail -40 "$TMP/mcp.err" >&2
-  echo "--- stdout:" >&2
-  cat "$TMP/mcp.out" >&2
+  sleep 5
+) | "${LAUNCH[@]}" --mcp --server "http://127.0.0.1:$PORT" --api-key smoke \
+  > "$TMP/mcp.out" 2> "$TMP/mcp.err" &
+MCP_PID=$!
+( sleep 45 && kill -9 "$MCP_PID" 2> /dev/null ) &
+WATCHDOG=$!
+set +e
+wait "$MCP_PID"
+MCP_RC=$?
+set -e
+kill "$WATCHDOG" 2> /dev/null
+wait "$WATCHDOG" 2> /dev/null || true
+if [ "$MCP_RC" -ne 0 ]; then
+  echo "smoke: mcp 进程退出码 $MCP_RC" >&2
+  dump_mcp_diag
   exit 1
-}
+fi
 
 MCP_OK=1
 python3 - "$TMP/mcp.out" <<'PY' || MCP_OK=0
@@ -165,10 +186,8 @@ assert not r3["result"].get("isError", False), r3
 print("mcp ok")
 PY
 if [ "$MCP_OK" -eq 0 ]; then
-  echo "--- mcp 断言失败,stderr:" >&2
-  tail -40 "$TMP/mcp.err" >&2
-  echo "--- stdout:" >&2
-  cat "$TMP/mcp.out" >&2
+  echo "--- mcp 断言失败:" >&2
+  dump_mcp_diag
   exit 1
 fi
 
