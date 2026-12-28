@@ -3,6 +3,7 @@ package io.github.wssaidong.nacossync.sync;
 import io.github.wssaidong.nacossync.domain.Target;
 import io.github.wssaidong.nacossync.domain.UpstreamConfig;
 import io.github.wssaidong.nacossync.domain.UpstreamInfo;
+import io.github.wssaidong.nacossync.metrics.SyncMetrics;
 import io.github.wssaidong.nacossync.store.TargetEvent;
 import io.github.wssaidong.nacossync.store.TargetEventRepository;
 import java.util.LinkedHashMap;
@@ -15,7 +16,8 @@ import org.slf4j.LoggerFactory;
 
 /**
  * KongGateway 装饰器(gh-19):在 addTarget / setTargetWeight / removeTarget 成功返回后写事件,
- * 失败不写;写事件本身出错只打 WARN,绝不影响同步主流程。
+ * 失败不写;写事件本身出错只打 WARN,绝不影响同步主流程。同时按操作类型累加
+ * nks.targets.changes 计数(issue 47),与事件库无关——Kong 侧变更成功即落账。
  */
 public class RecordingKongGateway implements KongGateway {
 
@@ -23,6 +25,7 @@ public class RecordingKongGateway implements KongGateway {
 
     private final KongGateway delegate;
     private final TargetEventRepository events;
+    private final SyncMetrics metrics;
     private final String subscription;
     private final String cluster;
     private final Map<String, String> serviceByUpstream;
@@ -32,12 +35,14 @@ public class RecordingKongGateway implements KongGateway {
     public RecordingKongGateway(
             KongGateway delegate,
             TargetEventRepository events,
+            SyncMetrics metrics,
             String subscription,
             String cluster,
             Map<String, String> serviceToUpstream,
             int maxRows) {
         this.delegate = delegate;
         this.events = events;
+        this.metrics = metrics;
         this.subscription = subscription;
         this.cluster = cluster;
         this.maxRows = maxRows;
@@ -119,6 +124,7 @@ public class RecordingKongGateway implements KongGateway {
     @SuppressWarnings("IllegalCatch")
     private void record(
             String action, String upstream, String target, String targetId, Integer weightBefore, Integer weightAfter) {
+        metrics.recordTargetChange(subscription, operationOf(action));
         try {
             events.insert(new TargetEvent(
                     0,
@@ -142,5 +148,15 @@ public class RecordingKongGateway implements KongGateway {
                     target,
                     e);
         }
+    }
+
+    /** Kong 动作 → 指标 operation 标签:add→added,patch→reweighted,remove→removed。 */
+    private static String operationOf(String action) {
+        return switch (action) {
+            case "add" -> "added";
+            case "patch" -> "reweighted";
+            case "remove" -> "removed";
+            default -> action;
+        };
     }
 }

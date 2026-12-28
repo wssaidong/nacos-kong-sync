@@ -2,6 +2,7 @@ package io.github.wssaidong.nacossync.config;
 
 import io.github.wssaidong.nacossync.domain.Subscription;
 import io.github.wssaidong.nacossync.domain.WebhookEndpoint;
+import io.github.wssaidong.nacossync.metrics.SyncMetrics;
 import io.github.wssaidong.nacossync.notify.AlertNotifier;
 import io.github.wssaidong.nacossync.notify.HttpWebhookSender;
 import io.github.wssaidong.nacossync.notify.NotificationSettings;
@@ -37,13 +38,14 @@ public class AppBeansConfig {
     }
 
     @Bean
-    public AlertNotifier alertNotifier(NksProperties properties, SubscriptionRepository subscriptions) {
+    public AlertNotifier alertNotifier(
+            NksProperties properties, SubscriptionRepository subscriptions, SyncMetrics metrics) {
         NksProperties.Notifications config = properties.getNotifications();
         List<WebhookEndpoint> global =
                 config.getWebhooks().stream().map(WebhookEndpoint::validated).toList();
         NotificationSettings settings = new NotificationSettings(
                 config.getQueueCapacity(), config.getTimeoutSec(), config.getSilentWindowSec());
-        return new QueuedAlertNotifier(
+        QueuedAlertNotifier notifier = new QueuedAlertNotifier(
                 settings,
                 name -> {
                     List<WebhookEndpoint> subscriptionLevel = subscriptions
@@ -53,5 +55,7 @@ public class AppBeansConfig {
                     return NotificationTargets.resolve(subscriptionLevel, global);
                 },
                 new HttpWebhookSender(config.getTimeoutSec()));
+        metrics.bindNotifications(notifier);
+        return notifier;
     }
 }

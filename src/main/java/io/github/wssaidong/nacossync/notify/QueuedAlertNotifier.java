@@ -97,6 +97,11 @@ public final class QueuedAlertNotifier implements AlertNotifier, AutoCloseable {
         return dropped.get();
     }
 
+    /** 当前队列深度,供 Micrometer Gauge 采样(issue 47)。 */
+    public int queueSize() {
+        return queue.size();
+    }
+
     public long suppressedCount() {
         return suppressed.get();
     }

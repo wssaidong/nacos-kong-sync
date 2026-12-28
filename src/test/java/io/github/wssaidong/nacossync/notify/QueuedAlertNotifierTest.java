@@ -5,6 +5,8 @@ import static org.awaitility.Awaitility.await;
 
 import io.github.wssaidong.nacossync.domain.WebhookEndpoint;
 import io.github.wssaidong.nacossync.json.JsonCodec;
+import io.github.wssaidong.nacossync.metrics.SyncMetrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -268,5 +270,45 @@ class QueuedAlertNotifierTest {
         notifier.close();
         notifier.notify(event(AlertEventType.SYNC_FAILED, "demo-svc"));
         assertThat(notifier.deliveredCount()).isEqualTo(0);
+    }
+
+    @Test
+    void queueSizeAndDroppedExposeToMicrometer() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        RecordingSender sender = new RecordingSender();
+        sender.onFirstSend = ignored -> {
+            try {
+                release.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        QueuedAlertNotifier notifier = new QueuedAlertNotifier(
+                new NotificationSettings(2, 1, 300),
+                subscription -> List.of(new WebhookEndpoint("http://hook.example", "generic", null)),
+                sender,
+                new AtomicLong(System.nanoTime())::get,
+                ms -> {});
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        new SyncMetrics(registry).bindNotifications(notifier);
+
+        notifier.notify(event(AlertEventType.SYNC_FAILED, "svc-1"));
+        await().atMost(Duration.ofSeconds(5)).until(() -> notifier.queueSize() == 0);
+        notifier.notify(event(AlertEventType.SYNC_FAILED, "svc-2"));
+        notifier.notify(event(AlertEventType.SYNC_FAILED, "svc-3"));
+        notifier.notify(event(AlertEventType.KONG_UNREACHABLE, "svc-4"));
+        notifier.notify(event(AlertEventType.KONG_UNREACHABLE, "svc-5"));
+
+        assertThat(notifier.droppedCount()).isEqualTo(2);
+        assertThat(registry.get("nks.notifications.queue.size").gauge().value()).isEqualTo(2);
+        assertThat(registry.get("nks.notifications.dropped").functionCounter().count())
+                .isEqualTo(2);
+
+        release.countDown();
+        await().atMost(Duration.ofSeconds(5))
+                .untilAsserted(() -> assertThat(sender.urls).hasSize(3));
+        assertThat(registry.get("nks.notifications.dropped").functionCounter().count())
+                .isEqualTo(notifier.droppedCount());
+        notifier.close();
     }
 }
