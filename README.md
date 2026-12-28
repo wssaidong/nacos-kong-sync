@@ -16,7 +16,7 @@ Nacos is a service registry and Kong is an API gateway. As instances scale up an
 - Nacos: 1.x, 2.x and 3.x supported side by side. On 2.x/3.x the official Java client receives change notifications, while the instance list is re-fetched over HTTP each time; 1.x is HTTP polling only; `transport=poll` can also be set explicitly.
 - Modeled on Higress's Nacos service-registration capabilities: supports `services: "*"` wildcard auto-discovery (paginated service list, `consumers:` filtering, dynamic service add/remove, Nacos 3.x admin service list), registry-level `vport` virtual ports (default plus per-service/upstream overrides), and instance metadata filtering (MCP resources with `register-resource=mcp-bridge` are ignored); see [docs/higress-nacos-parity.md](docs/higress-nacos-parity.md).
 - Admin API: CRUD for Kong clusters, Nacos registries, and subscriptions; status queries; manual reconciliation trigger; authenticated with `X-API-Key`.
-- CLI and MCP: the `bin/nks` command line and the `--mcp` stdio tool surface are thin clients of the admin API with semantics identical to REST; `--mcp` mode only runs the tool loop — no web/reconciler, no data directory, no `.nks-lock`.
+- CLI and MCP: the `bin/nks` command line and the `--mcp` stdio tool surface are thin clients of the admin API with semantics identical to REST; `--mcp` mode only runs the tool loop — no web/reconciler, no data directory, no `.nks-lock`. The main app additionally serves the same tool surface as a remote MCP endpoint at `/mcp` (streamable HTTP, `X-API-Key` protected) for team-shared AI clients.
 - Web console: open `http://<host>:8080/` and enter the `NKS_API_KEY` to visually manage Kong clusters, Nacos registries (including VPort), subscriptions, and target status; supports sync observability (data-consistency rate, expected/actual target diffs, staleness detection, Prometheus metrics, auto refresh), manual sync, responsive layout, and native static assets without external CDN dependencies; subscription detail embeds a "Topology view" (subscription → Nacos instances → Kong targets SVG mapping with three-color status highlights and 2-second auto refresh).
 - Storage: SQLite (WAL) + numbered SQL migration scripts; all state in one file — backing it up is the recovery.
 - Reliability: when Nacos/Kong cannot be reached, Kong is left untouched; empty results get a 5-second recheck, then removal follows `empty_grace_sec` (default 300s, `0` removes immediately, `-1` never removes); failures back off 1/2/4/8/16/30 seconds; Kong 401/403 pauses writes to Kong for 60 seconds; five consecutive write rounds with drift on the same service raise a drift alert.
@@ -251,6 +251,37 @@ Claude Code configuration example (`mcpServers` in `~/.claude.json` or the proje
 }
 ```
 
+### Remote MCP (HTTP)
+
+The main app also exposes the same tool surface as a remote MCP server at `http://<host>:<port>/mcp` (official MCP SDK streamable HTTP transport), so a team shares one always-on instance instead of configuring the stdio launcher per user. The endpoint sits behind the same `X-API-Key` gate as the admin API — send the server's `NKS_API_KEY` in the `X-API-Key` header; requests without or with a wrong key get `401`. The two modes coexist: `--mcp` stdio keeps working unchanged, and both register the identical 16 tools (asserted by tests). MCP tool calls go through the local admin REST layer, so `.nks-lock` semantics are untouched.
+
+Claude Code configuration example (`~/.claude.json` or the project `.mcp.json`, copy-paste ready):
+
+```json
+{
+  "mcpServers": {
+    "nacos-kong-sync": {
+      "type": "http",
+      "url": "http://127.0.0.1:8080/mcp",
+      "headers": { "X-API-Key": "replace-with-your-key" }
+    }
+  }
+}
+```
+
+Cursor configuration example (`~/.cursor/mcp.json` or **Settings → MCP → Add MCP server**, type `HTTP`, URL `http://<host>:8080/mcp`, header name `X-API-Key`, value = the server's API key):
+
+```json
+{
+  "mcpServers": {
+    "nacos-kong-sync": {
+      "url": "http://127.0.0.1:8080/mcp",
+      "headers": { "X-API-Key": "replace-with-your-key" }
+    }
+  }
+}
+```
+
 ## Web Console
 
 After startup, open `http://<host>:8080/` in a browser (the port is set by `NKS_LISTEN` / `NKS_PORT`), and unlock with the `NKS_API_KEY` configured on the server:
@@ -331,7 +362,7 @@ src/main/java/io/github/wssaidong/nacossync/
   api/        admin API controllers, request/response models, validation, API key filter, audit logging, global exception handling
   client/     admin API thin client (api-client, shared by MCP and CLI)
   cli/        picocli command line (nks, per-level --help)
-  mcp/        MCP stdio tool surface (official MCP Java SDK)
+  mcp/        MCP tool surface shared by stdio (--mcp) and the main app /mcp streamable HTTP endpoint (official MCP Java SDK)
   config/     configuration properties, data-directory preparation, port and shared beans
   domain/     KongCluster, Registry, Subscription, ServiceRef, Instance, Target, UpstreamConfig, UpstreamInfo
   store/      SQLite repositories, numbered SQL migrator (SchemaMigrator)

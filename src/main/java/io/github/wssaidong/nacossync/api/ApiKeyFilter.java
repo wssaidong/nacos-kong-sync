@@ -86,6 +86,11 @@ public class ApiKeyFilter extends OncePerRequestFilter {
                 configuredKey.getBytes(StandardCharsets.UTF_8), provided.getBytes(StandardCharsets.UTF_8));
     }
 
+    /** 主应用内的 loopback 调用方(如 /mcp 的 MCP 工具)要过本过滤器,必须用同一把生效 key。 */
+    public String effectiveKey() {
+        return configuredKey;
+    }
+
     private void reject(HttpServletResponse response) throws IOException {
         response.setStatus(HttpStatus.UNAUTHORIZED.value());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);

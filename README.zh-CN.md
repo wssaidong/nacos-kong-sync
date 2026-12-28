@@ -13,7 +13,7 @@
 - Nacos：1.x、2.x、3.x 同时接入。2.x/3.x 默认用官方 Java 客户端接收「变了」的信号，实例列表每次用 HTTP 现拉；1.x 只有 HTTP 轮询；也可显式指定 `transport=poll`。
 - 参考 Higress Nacos 服务注册能力：支持 `services: "*"` 通配符自动发现（分页服务列表、过滤 `consumers:`、动态增删服务、Nacos 3.x admin 服务列表）、注册中心级 `vport` 虚拟端口（默认 + 按服务/upstream 覆盖）、实例 metadata 过滤（忽略 `register-resource=mcp-bridge` 的 MCP 资源）；详见 [docs/higress-nacos-parity.md](docs/higress-nacos-parity.md)。
 - 管理 API：Kong 集群、Nacos 注册中心、订阅的增删改查，状态查询，手动触发对账；`X-API-Key` 鉴权。
-- CLI 与 MCP：`bin/nks` 命令行与 `--mcp` stdio 工具面都是管理 API 的薄客户端，语义与 REST 完全一致；`--mcp` 模式只起工具循环，不起 web/reconciler，不读写数据目录与 `.nks-lock`。
+- CLI 与 MCP：`bin/nks` 命令行与 `--mcp` stdio 工具面都是管理 API 的薄客户端，语义与 REST 完全一致；`--mcp` 模式只起工具循环，不起 web/reconciler，不读写数据目录与 `.nks-lock`。主应用同时把同一工具面以 remote MCP 端点 `/mcp`（streamable HTTP，`X-API-Key` 保护）暴露给团队共享的 AI 客户端。
 - Web 控制台：浏览器打开 `http://<host>:8080/`，输入 `NKS_API_KEY` 即可可视化管理 Kong 集群、Nacos 注册中心（含 VPort）、订阅与目标状态；支持同步观测（数据一致率、期望/实际 Targets 差异、滞后检测、Prometheus 指标、自动刷新）、手动同步、响应式布局，原生静态资源无外部 CDN 依赖；订阅详情内嵌「拓扑视图」（订阅 → Nacos 实例 → Kong targets 三层映射 SVG，三色状态高亮 + 2 秒轮询）。
 - 存储：SQLite（WAL）+ 编号 SQL 迁移脚本，配置都在一个文件里，备份即恢复。
 - 可靠性：拉不到 Nacos/Kong 时不动 Kong；空结果先 5 秒复查，再按 `empty_grace_sec`（默认 300 秒，0 立即摘，-1 永不摘）摘除；失败按 1/2/4/8/16/30 秒退避；Kong 401/403 停写 60 秒；同一服务连续 5 轮写入记漂移告警。
@@ -247,6 +247,36 @@ Claude Code 配置示例（`~/.claude.json` 的 `mcpServers` 或项目 `.mcp.jso
 }
 ```
 
+### Remote MCP（HTTP）
+
+主应用同时把同一工具面以 remote MCP 服务暴露在 `http://<host>:<port>/mcp`（官方 MCP SDK streamable HTTP transport），团队共享一个常驻实例，无需每个使用者本地配一遍 stdio 启动器。端点与管理 API 共用同一道 `X-API-Key` 鉴权——请求头 `X-API-Key` 携带服务端 `NKS_API_KEY`；不带 key 或 key 错误返回 `401`。两种模式并存互不影响：`--mcp` stdio 行为不变，且两模式注册的工具清单完全一致（16 个，测试断言）。MCP 工具调用走本地管理 REST 同层，`.nks-lock` 语义不受影响。
+
+Claude Code 配置示例（`~/.claude.json` 或项目 `.mcp.json`，复制即用）：
+
+```json
+{
+  "mcpServers": {
+    "nacos-kong-sync": {
+      "type": "http",
+      "url": "http://127.0.0.1:8080/mcp",
+      "headers": { "X-API-Key": "replace-with-your-key" }
+    }
+  }
+}
+```
+
+Cursor 配置示例（`~/.cursor/mcp.json`，或 **Settings → MCP → Add MCP server**，类型选 `HTTP`，URL 填 `http://<host>:8080/mcp`，Header 填 `X-API-Key`，值为服务端 API key）：
+
+```json
+{
+  "mcpServers": {
+    "nacos-kong-sync": {
+      "url": "http://127.0.0.1:8080/mcp",
+      "headers": { "X-API-Key": "replace-with-your-key" }
+    }
+  }
+}
+```
 
 ## Web 控制台
 
@@ -326,7 +356,7 @@ src/main/java/io/github/wssaidong/nacossync/
   api/        管理 API 控制器、请求/响应模型、校验、API Key 过滤、审计日志、全局异常
   client/     管理 API 薄客户端(api-client,MCP 与 CLI 共用)
   cli/        picocli 命令行(nks,各级 --help)
-  mcp/        MCP stdio 工具面(官方 MCP Java SDK)
+  mcp/        MCP 工具面(stdio `--mcp` 与主应用 `/mcp` streamable HTTP 端点共用,官方 MCP Java SDK)
   config/     配置属性、数据目录准备、端口与共享 bean
   domain/     KongCluster、Registry、Subscription、ServiceRef、Instance、Target、UpstreamConfig、UpstreamInfo
   store/      SQLite 仓储、编号 SQL 迁移器(SchemaMigrator)
