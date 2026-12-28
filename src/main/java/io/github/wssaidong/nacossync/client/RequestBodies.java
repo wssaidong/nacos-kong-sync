@@ -34,6 +34,13 @@ public final class RequestBodies {
         return body;
     }
 
+    /** {"action": "..."} 形式的恢复请求体(issue 34):resume_sync 或 continue_cleanup。 */
+    public static JsonNode resumeBody(String action) {
+        ObjectNode body = FACTORY.objectNode();
+        body.put("action", action);
+        return body;
+    }
+
     public static JsonNode replicationTargetBody(String kongCluster, String syncPolicy, Boolean enabled) {
         return replicationTarget()
                 .kongCluster(kongCluster)

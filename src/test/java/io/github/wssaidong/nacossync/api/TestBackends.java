@@ -33,6 +33,7 @@ final class TestBackends {
         private final AtomicInteger sequence = new AtomicInteger();
         private volatile String version = "3.9.2";
         private volatile boolean failRoot;
+        private volatile boolean failAllTargetDeletes;
         private volatile String workspace;
 
         void start() throws IOException {
@@ -64,6 +65,10 @@ final class TestBackends {
 
         void setFailRoot(boolean failRoot) {
             this.failRoot = failRoot;
+        }
+
+        void setFailAllTargetDeletes(boolean failAllTargetDeletes) {
+            this.failAllTargetDeletes = failAllTargetDeletes;
         }
 
         void addUpstream(String name, List<String> tags) {
@@ -247,6 +252,9 @@ final class TestBackends {
                 return json(200, Map.of("id", id, "target", entry.target(), "weight", weight));
             }
             if (id != null && method.equals("DELETE")) {
+                if (failAllTargetDeletes) {
+                    return new MockResponse().setResponseCode(500);
+                }
                 TargetEntry removed = entries.remove(id);
                 if (removed == null) {
                     return new MockResponse().setResponseCode(404);

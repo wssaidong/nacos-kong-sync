@@ -22,6 +22,9 @@ import tools.jackson.core.type.TypeReference;
 @Repository
 public class SubscriptionRepository {
 
+    /** 清理失败显式状态(issue 34 方案 A):state 列取值,NULL 表示常规引擎托管。 */
+    public static final String STATE_CLEANING_FAILED = "cleaning_failed";
+
     private final JdbcTemplate jdbc;
 
     public SubscriptionRepository(JdbcTemplate jdbc) {
@@ -52,6 +55,20 @@ public class SubscriptionRepository {
     public boolean exists(String name) {
         Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM subscriptions WHERE name = ?", Integer.class, name);
         return count != null && count > 0;
+    }
+
+    public Optional<String> findState(String name) {
+        List<String> rows = jdbc.query(
+                "SELECT state FROM subscriptions WHERE name = ?", (rs, rowNum) -> rs.getString("state"), name);
+        return rows.stream().filter(state -> state != null && !state.isBlank()).findFirst();
+    }
+
+    public void markCleaningFailed(String name) {
+        jdbc.update("UPDATE subscriptions SET state = ? WHERE name = ?", STATE_CLEANING_FAILED, name);
+    }
+
+    public void clearCleaningState(String name) {
+        jdbc.update("UPDATE subscriptions SET state = NULL WHERE name = ?", name);
     }
 
     public List<Subscription> findByKongCluster(String kongCluster) {

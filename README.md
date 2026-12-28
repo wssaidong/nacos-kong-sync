@@ -217,6 +217,7 @@ bin/nks subscription create --name demo --kong-cluster kong-local --registry nac
   --services demo-svc --namespace public
 bin/nks subscription update demo --services '["a","b"]'   # only submitted fields change
 bin/nks subscription delete demo --cleanup --dry-run      # cleanup preview; drop --dry-run to execute
+bin/nks subscription resume demo --action resume_sync      # recover a cleaning_failed subscription (or continue_cleanup)
 bin/nks subscription status demo
 bin/nks subscription events demo --service demo-svc --limit 20
 bin/nks subscription sync demo
@@ -231,7 +232,7 @@ Failures exit non-zero with a readable error on stderr; every level has `--help`
 
 `--mcp` mode exposes the same REST capabilities as MCP tools to AI clients (stdio transport, implemented with the official `io.modelcontextprotocol` Java SDK, which shares Jackson 3 with Spring Boot 4.2). This mode only runs the stdio tool loop: no web/reconciler is started, no data directory is read or written, and `.nks-lock` is untouched — the nks main instance keeps running independently, so AI clients starting/stopping MCP processes per session never interfere with the reconciler singleton.
 
-Tool surface (15 tools, mirroring the CLI): `subscription_list` / `subscription_get` / `subscription_create` / `subscription_update` / `subscription_delete` (`cleanup`, `dryRun` arguments) / `subscription_targets_list` / `subscription_targets_add` / `subscription_targets_update` / `subscription_targets_remove` (multi-cluster replication targets) / `subscription_status` / `subscription_events` / `subscription_sync`, `registry_list` / `registry_notify`, `kong_cluster_list`. When the upstream is unreachable or authentication fails, tools return a readable error result and the process neither crashes nor hangs.
+Tool surface (16 tools, mirroring the CLI): `subscription_list` / `subscription_get` / `subscription_create` / `subscription_update` / `subscription_delete` (`cleanup`, `dryRun` arguments) / `subscription_resume` (`action`: `resume_sync` or `continue_cleanup`, for subscriptions in `cleaning_failed` state) / `subscription_targets_list` / `subscription_targets_add` / `subscription_targets_update` / `subscription_targets_remove` (multi-cluster replication targets) / `subscription_status` / `subscription_events` / `subscription_sync`, `registry_list` / `registry_notify`, `kong_cluster_list`. When the upstream is unreachable or authentication fails, tools return a readable error result and the process neither crashes nor hangs.
 
 Claude Code configuration example (`mcpServers` in `~/.claude.json` or the project `.mcp.json`, copy-paste ready):
 

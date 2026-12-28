@@ -123,6 +123,13 @@ public final class NksMcpTools {
                 List.of("name"),
                 args -> client.deleteSubscription(
                         required(args, "name"), boolArg(args, "cleanup"), boolArg(args, "dryRun"))));
+        tools.add(tool(
+                client,
+                "subscription_resume",
+                "恢复 cleaning_failed 状态的订阅(action=resume_sync 重启引擎保留绑定;continue_cleanup 继续清理直到完成并删除)",
+                props(entry("name", str("订阅名")), entry("action", str("resume_sync 或 continue_cleanup"))),
+                List.of("name", "action"),
+                args -> client.resumeSubscription(required(args, "name"), required(args, "action"))));
         tools.addAll(replicationTargetTools(client));
         return tools;
     }

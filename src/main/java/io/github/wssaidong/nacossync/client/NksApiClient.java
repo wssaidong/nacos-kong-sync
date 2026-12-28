@@ -101,6 +101,10 @@ public class NksApiClient {
         return send("POST", "/api/v1/subscriptions/" + encode(name) + "/sync", body);
     }
 
+    public JsonNode resumeSubscription(String name, String action) {
+        return send("POST", "/api/v1/subscriptions/" + encode(name) + "/resume", RequestBodies.resumeBody(action));
+    }
+
     public JsonNode listRegistries() {
         return get("/api/v1/registries");
     }

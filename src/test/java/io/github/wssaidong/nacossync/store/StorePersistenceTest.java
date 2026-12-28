@@ -59,7 +59,8 @@ class StorePersistenceTest {
                         "V6__add_registry_type.sql",
                         "V7__add_replication_rules.sql",
                         "V8__add_target_events_cluster.sql",
-                        "V9__add_subscription_notifications.sql");
+                        "V9__add_subscription_notifications.sql",
+                        "V10__add_subscription_state.sql");
         String mode = jdbc.queryForObject("PRAGMA journal_mode", String.class);
         assertThat(mode).isEqualToIgnoringCase("wal");
     }
@@ -294,5 +295,20 @@ class StorePersistenceTest {
         assertThat(loaded.discoverAll()).isTrue();
         assertThat(loaded.services()).isEmpty();
         assertThat(subscriptions.findResolved("sub-wild")).isEmpty();
+    }
+
+    @Test
+    void cleaningStateColumnLegacyRowAndRoundTrip() {
+        // V10 之前的旧行:state 列为 NULL,不表示任何显式生命周期状态,读取不受影响
+        jdbc.update(
+                "INSERT INTO subscriptions(name, kong_cluster, registry, namespace, group_name, services, adopt_existing, upstream_config, empty_grace_sec, enabled, discover_all, sync_policy, notifications) VALUES ('legacy', 'kong-a', 'nacos-a', 'public', 'DEFAULT_GROUP', '[]', 0, '{}', 300, 1, 0, '{}', '[]')");
+        assertThat(subscriptions.findState("legacy")).isEmpty();
+
+        subscriptions.markCleaningFailed("legacy");
+        assertThat(subscriptions.findState("legacy")).contains("cleaning_failed");
+
+        subscriptions.clearCleaningState("legacy");
+        assertThat(subscriptions.findState("legacy")).isEmpty();
+        assertThat(subscriptions.findByName("legacy")).isPresent();
     }
 }
