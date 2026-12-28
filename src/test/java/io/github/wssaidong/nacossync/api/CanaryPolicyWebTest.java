@@ -151,10 +151,25 @@ class CanaryPolicyWebTest {
         return body;
     }
 
-    private void awaitCanaryWeight(String upstream, int weight) throws Exception {
+    private void awaitCanaryWeight(String upstream, int grayWeight) throws Exception {
+        // 全量权重集合到位才放行:任一 target 缺失或权重未写齐即未落账完毕,
+        // 否则 metrics 断言会读到未写完的中间态(CI 双 job 必现的 4.0 vs 3.0)
+        Map<String, Integer> expected = Map.of(
+                "10.0.0.1:8001", 100,
+                "10.0.0.2:8002", 100,
+                "10.0.0.3:8003", 100,
+                "10.0.0.9:8009", grayWeight);
         TestBackends.await(() -> {
-            var targets = kong.targetsOf(upstream).values();
-            return targets.size() == 4 && weightOf(upstream, "10.0.0.9:8009") == weight;
+            var targets = kong.targetsOf(upstream);
+            if (targets.size() != expected.size()) {
+                return false;
+            }
+            for (Map.Entry<String, Integer> entry : expected.entrySet()) {
+                if (weightOf(upstream, entry.getKey()) != entry.getValue()) {
+                    return false;
+                }
+            }
+            return true;
         });
     }
 
