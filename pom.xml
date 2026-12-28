@@ -13,7 +13,7 @@
 
   <groupId>io.github.wssaidong</groupId>
   <artifactId>nacos-kong-sync</artifactId>
-  <version>0.5.0</version>
+  <version>0.6.0</version>
   <name>nacos-kong-sync</name>
   <description>Nacos service instances synced to Kong upstream targets</description>
 
