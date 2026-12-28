@@ -16,6 +16,11 @@ final class McpLogging {
     private McpLogging() {}
 
     static void routeLogsToStderr() {
+        // stdout 是协议通道:logback 初始化的 status 噪音(native 下配置器缺失告警)必须禁言,
+        // 否则 JSON-RPC 流被污染(issue 32);须在 LoggerFactory 首次触发初始化前设置。
+        System.setProperty(
+                ch.qos.logback.core.CoreConstants.STATUS_LISTENER_CLASS_KEY,
+                ch.qos.logback.core.status.NopStatusListener.class.getName());
         if (!(LoggerFactory.getILoggerFactory() instanceof LoggerContext context)) {
             return;
         }

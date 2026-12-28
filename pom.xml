@@ -28,6 +28,7 @@
     <spotless.version>3.12.0</spotless.version>
     <picocli.version>4.7.7</picocli.version>
     <mcp-sdk.version>2.2.1</mcp-sdk.version>
+    <native-maven-plugin.version>1.1.21</native-maven-plugin.version>
     <checkstyle-plugin.version>3.6.0</checkstyle-plugin.version>
     <checkstyle.version>14.5.0</checkstyle.version>
     <it.excludes>**/*IT.java</it.excludes>
@@ -213,6 +214,51 @@
   </build>
 
   <profiles>
+    <!-- issue 32:仅客户端(CLI 与 MCP stdio)native 化,mainClass 指向 NksCliMain;
+         主服务端不走此 profile,默认构建零影响。需 GraalVM(native-image)环境。
+         注意:不能叫 native——spring-boot-starter-parent 4.2.0 自带同名 profile
+         (含 Spring AOT process-aot),按 ID 合并会把服务端 AOT 拉进客户端构建。 -->
+    <profile>
+      <id>native-cli</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.graalvm.buildtools</groupId>
+            <artifactId>native-maven-plugin</artifactId>
+            <version>${native-maven-plugin.version}</version>
+            <configuration>
+              <mainClass>io.github.wssaidong.nacossync.cli.NksCliMain</mainClass>
+              <imageName>nacos-kong-sync-cli</imageName>
+              <!-- spring-boot repackage 后 fat jar 把类嵌进 BOOT-INF/classes,
+                   native 编译必须直取 target/classes(Spring Boot 官方 native profile 同款配置) -->
+              <classesDirectory>${project.build.outputDirectory}</classesDirectory>
+              <!-- 关闭 reachability 仓库:spring/tomcat/nacos 等服务端元数据不进客户端二进制,
+                   反射配置单一来源 = 仓内 META-INF/native-image(this repo 提交的配置) -->
+              <metadataRepository>
+                <enabled>false</enabled>
+              </metadataRepository>
+              <buildArgs>
+                <buildArg>--no-fallback</buildArg>
+                <!-- 客户端二进制不背服务端依赖(spring 等)jar 内置的 native 配置:
+                     反射/资源只认 src/main/resources/META-INF/native-image 这份进 repo 的。 -->
+                <buildArg>--exclude-config</buildArg>
+                <buildArg>.*\.jar$</buildArg>
+                <buildArg>/META-INF/native-image/.*</buildArg>
+              </buildArgs>
+            </configuration>
+            <executions>
+              <execution>
+                <id>native-cli</id>
+                <phase>package</phase>
+                <goals>
+                  <goal>compile-no-fork</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
     <profile>
       <id>it</id>
       <build>
