@@ -938,3 +938,105 @@ dialog.dialog.drawer .dialog-form { height: 100vh; max-height: 100vh; }
     scroll-behavior: auto !important;
   }
 }
+
+/* 拓扑视图(issue 33 方案 A) */
+.topo-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: rgba(148, 163, 184, 0.05);
+  flex: none;
+}
+.topo-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+.topo-tab:hover { color: var(--text-secondary); }
+.topo-tab-active {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  border-color: rgba(56, 189, 248, 0.28);
+}
+.topo-counts, .topo-legend { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.topo-count, .topo-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.topo-count-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: currentColor; }
+.topo-count-online, .topo-legend-item.topo-count-online { color: #6ee7b7; }
+.topo-count-draining, .topo-legend-item.topo-count-draining { color: var(--warning); }
+.topo-count-drift, .topo-legend-item.topo-count-drift { color: var(--danger); }
+.topo-legend { margin-bottom: 2px; }
+.topo-legend-hint { color: var(--text-muted); font-size: 12px; }
+.topo-poll-note { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
+.topo-poll-note.topo-poll-error { color: #fca5a5; }
+.topo-band .topo-counts { gap: 8px; }
+.topo-mapping { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; }
+.topo-col-heads { display: flex; justify-content: space-between; }
+.topo-col-head { font-size: 12px; color: var(--text-muted); font-weight: 600; }
+.topo-col-head-right { width: 308px; text-align: right; }
+.topo-svg-wrap { overflow-x: auto; }
+.topo-svg { display: block; max-width: none; }
+.topo-node rect {
+  fill: rgba(148, 163, 184, 0.08);
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+.topo-node.topo-online rect { fill: var(--success-soft); stroke: rgba(52, 211, 153, 0.55); }
+.topo-node.topo-draining rect { fill: var(--warning-soft); stroke: rgba(251, 191, 36, 0.55); }
+.topo-node.topo-drift rect { fill: var(--danger-soft); stroke: rgba(248, 113, 113, 0.55); }
+.topo-node.topo-ghost rect { fill: transparent; stroke-dasharray: 4 3; }
+.topo-node-label, .topo-node-weight {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  fill: var(--text-secondary);
+  dominant-baseline: middle;
+}
+.topo-node-weight { fill: var(--text-muted); }
+.topo-node.topo-ghost .topo-node-label { fill: var(--text-muted); }
+.topo-edge { stroke-width: 1.6; stroke: var(--border-strong); fill: none; }
+.topo-edge-online { stroke: rgba(52, 211, 153, 0.75); }
+.topo-edge-draining { stroke: rgba(251, 191, 36, 0.8); stroke-dasharray: 6 4; }
+.topo-edge-drift { stroke: rgba(248, 113, 113, 0.8); }
+.topo-edge-dot { fill: var(--border-strong); }
+.topo-edge-dot.topo-edge-online { fill: rgba(52, 211, 153, 0.9); }
+.topo-edge-dot.topo-edge-draining { fill: rgba(251, 191, 36, 0.9); }
+.topo-edge-dot.topo-edge-drift { fill: rgba(248, 113, 113, 0.9); }
+.topo-issues { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; }
+.topo-issue {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12.5px;
+  padding: 7px 10px;
+  border-radius: 8px;
+}
+.topo-issue code { font-size: 12px; }
+.topo-issue-drift { color: #fecaca; background: var(--danger-soft); }
+.topo-issue-draining { color: #fde68a; background: var(--warning-soft); }
+.topo-boundary-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid rgba(251, 191, 36, 0.24);
+  border-radius: 8px;
+  background: var(--warning-soft);
+  color: #fde68a;
+  font-size: 13px;
+}
+.topo-boundary-note .icon { flex: none; margin-top: 2px; }

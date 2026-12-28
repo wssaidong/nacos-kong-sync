@@ -8,6 +8,7 @@ import {
   saveApiKey,
   verifyApiKey,
 } from './api.js';
+import { buildSubscriptionTopology, createTopologyPoller } from './topology.js';
 import {
   badge,
   checkbox,
@@ -2938,6 +2939,13 @@ async function deleteSubscription(name) {
   }
 }
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const TOPO_SVG_WIDTH = 700;
+const TOPO_NODE_WIDTH = 300;
+const TOPO_ROW_HEIGHT = 36;
+const TOPO_NODE_HEIGHT = 26;
+const TOPO_ADDR_LIMIT = 34;
+
 function openSubscriptionStatus(name) {
   const sub = state.subscriptions.find((item) => item.name === name);
   const panel = openPanel({
@@ -2945,11 +2953,34 @@ function openSubscriptionStatus(name) {
     subtitle: sub ? `${sub.kong_cluster} → ${sub.registry} · ${sub.namespace} / ${sub.group}` : '同步状态与 Targets',
     drawer: true,
   });
-  const reload = async (showLoading = false) => {
-    if (!panel.dialog.open) {
-      return;
-    }
-    if (showLoading) {
+  let tab = 'status';
+  let lastStatus = null;
+  let lastPolledAt = null;
+  let pollNoteEl = null;
+
+  const poller = createTopologyPoller(() => api.getSubscriptionStatus(name), {
+    onStatus: (status) => {
+      if (!panel.dialog.open) {
+        return;
+      }
+      lastStatus = status;
+      lastPolledAt = new Date();
+      if (tab === 'topology') {
+        renderTabContent();
+      }
+    },
+    onError: (error) => {
+      if (error.status === 401 || !panel.dialog.open || !pollNoteEl) {
+        return;
+      }
+      pollNoteEl.textContent = `自动刷新失败:${error.message || '请求失败'}`;
+      pollNoteEl.classList.add('topo-poll-error');
+    },
+  });
+  panel.dialog.addEventListener('close', () => poller.stop());
+
+  async function fetchNow(showLoading = false) {
+    if (showLoading && panel.dialog.open) {
       panel.body.replaceChildren(loadingBlock('正在读取订阅状态…'));
     }
     try {
@@ -2957,14 +2988,81 @@ function openSubscriptionStatus(name) {
       if (!panel.dialog.open) {
         return;
       }
-      panel.body.replaceChildren(renderSubscriptionDetail(sub, status, reload));
+      lastStatus = status;
+      lastPolledAt = new Date();
+      renderTabContent();
     } catch (error) {
       if (error.status !== 401 && panel.dialog.open) {
-        panel.body.replaceChildren(errorBlock(error.message, () => reload(true), '状态获取失败'));
+        panel.body.replaceChildren(errorBlock(error.message, () => fetchNow(true), '状态获取失败'));
       }
     }
-  };
-  reload(true);
+  }
+
+  function switchTab(next) {
+    if (tab === next || !lastStatus) {
+      return;
+    }
+    tab = next;
+    if (tab === 'topology') {
+      poller.start();
+    } else {
+      poller.stop();
+    }
+    renderTabContent();
+  }
+
+  function tabBar() {
+    const mk = (key, label, iconName) =>
+      h(
+        'button',
+        {
+          type: 'button',
+          class: `topo-tab${tab === key ? ' topo-tab-active' : ''}`,
+          role: 'tab',
+          'aria-selected': String(tab === key),
+          onClick: () => switchTab(key),
+        },
+        icon(iconName, 15),
+        label,
+      );
+    return h(
+      'div',
+      { class: 'topo-tabs', role: 'tablist', 'aria-label': '订阅详情视图切换' },
+      mk('status', '服务状态', 'activity'),
+      mk('topology', '拓扑视图', 'topology'),
+    );
+  }
+
+  function renderTabContent() {
+    if (!panel.dialog.open || !lastStatus) {
+      return;
+    }
+    if (tab === 'status') {
+      pollNoteEl = null;
+      panel.body.replaceChildren(tabBar(), renderSubscriptionDetail(sub, lastStatus, () => fetchNow(false)));
+    } else {
+      panel.body.replaceChildren(
+        tabBar(),
+        renderSubscriptionTopology(sub, lastStatus, {
+          running: poller.running(),
+          polledAt: lastPolledAt,
+          bindPollNote: (el) => {
+            pollNoteEl = el;
+          },
+          onTogglePoll: () => {
+            if (poller.running()) {
+              poller.stop();
+            } else {
+              poller.start();
+            }
+            renderTabContent();
+          },
+        }),
+      );
+    }
+  }
+
+  fetchNow(true);
 }
 
 function renderSubscriptionDetail(sub, status, reload) {
@@ -3074,6 +3172,255 @@ function renderSubscriptionDetail(sub, status, reload) {
         { class: 'service-grid' },
         analyses.map(({ svc, analysis }) => renderServiceCard(subscriptionName, sub, svc, analysis, reload, afterSync)),
       ),
+    );
+  }
+  return h('div', { class: 'stack' }, ...nodes);
+}
+
+/* ---------- 拓扑视图(issue 33 方案 A:纯前端 SVG) ---------- */
+
+function svgEl(tag, attrs = {}, ...children) {
+  const element = document.createElementNS(SVG_NS, tag);
+  for (const [key, value] of Object.entries(attrs)) {
+    if (value === null || value === undefined || value === false) {
+      continue;
+    }
+    if (key === 'class') {
+      element.setAttribute('class', value);
+    } else if (value === true) {
+      element.setAttribute(key, '');
+    } else {
+      element.setAttribute(key, String(value));
+    }
+  }
+  for (const child of children) {
+    if (child === null || child === undefined || child === false) {
+      continue;
+    }
+    element.appendChild(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return element;
+}
+
+function topoTruncate(text) {
+  return text.length > TOPO_ADDR_LIMIT ? `${text.slice(0, TOPO_ADDR_LIMIT - 1)}…` : text;
+}
+
+function topoNodeGroup(node, x, status, ghostLabel) {
+  const group = svgEl(
+    'g',
+    { class: `topo-node topo-${status}${ghostLabel ? ' topo-ghost' : ''}` },
+    svgEl('rect', { x, y: 0, width: TOPO_NODE_WIDTH, height: TOPO_NODE_HEIGHT, rx: 7 }),
+  );
+  const label = ghostLabel || topoTruncate(node.label);
+  const tip = ghostLabel
+    ? ghostLabel
+    : `IP:port ↔ target · ${node.label} · 权重 ${node.weight}`;
+  const weightText = ghostLabel
+    ? null
+    : svgEl('text', { class: 'topo-node-weight', x: x + TOPO_NODE_WIDTH - 10, y: 17, 'text-anchor': 'end' }, `权重 ${node.weight}`);
+  group.appendChild(svgEl('text', { class: 'topo-node-label', x: x + 10, y: 17 }, label));
+  if (weightText) {
+    group.appendChild(weightText);
+  }
+  group.appendChild(svgEl('title', {}, tip));
+  return group;
+}
+
+function topologyRow(row, index) {
+  const y = index * TOPO_ROW_HEIGHT + (TOPO_ROW_HEIGHT - TOPO_NODE_HEIGHT) / 2;
+  const leftX = 8;
+  const rightX = TOPO_SVG_WIDTH - 8 - TOPO_NODE_WIDTH;
+  const edgeY = y + TOPO_NODE_HEIGHT / 2;
+  const parts = [];
+  if (row.left) {
+    const group = topoNodeGroup(row.left, leftX, row.status);
+    group.setAttribute('transform', `translate(0 ${y})`);
+    parts.push(group);
+  } else {
+    const ghost = topoNodeGroup({ label: '', weight: null }, leftX, row.status, topoGhostLabel(row, 'left'));
+    ghost.setAttribute('transform', `translate(0 ${y})`);
+    parts.push(ghost);
+  }
+  parts.push(
+    svgEl('line', {
+      class: `topo-edge topo-edge-${row.status}`,
+      x1: leftX + TOPO_NODE_WIDTH + 6,
+      y1: edgeY,
+      x2: rightX - 6,
+      y2: edgeY,
+    }),
+    svgEl('circle', { class: `topo-edge-dot topo-edge-${row.status}`, cx: rightX - 6, cy: edgeY, r: 3 }),
+  );
+  if (row.right) {
+    const group = topoNodeGroup(row.right, rightX, row.status);
+    group.setAttribute('transform', `translate(0 ${y})`);
+    parts.push(group);
+  } else {
+    const ghost = topoNodeGroup({ label: '', weight: null }, rightX, row.status, topoGhostLabel(row, 'right'));
+    ghost.setAttribute('transform', `translate(0 ${y})`);
+    parts.push(ghost);
+  }
+  return parts;
+}
+
+function topoGhostLabel(row, side) {
+  if (side === 'right') {
+    return '未写入 Kong';
+  }
+  return row.status === 'drift' ? '非 Nacos 实例' : '实例已下线';
+}
+
+function topologyIssues(band) {
+  return band.rows
+    .filter((row) => row.status !== 'online' && row.note)
+    .map((row) => ({ label: row.left?.label || row.right.label, status: row.status, note: row.note }));
+}
+
+function topologySvg(band) {
+  const height = Math.max(band.rows.length * TOPO_ROW_HEIGHT, TOPO_ROW_HEIGHT);
+  const svg = svgEl(
+    'svg',
+    {
+      class: 'topo-svg',
+      viewBox: `0 0 ${TOPO_SVG_WIDTH} ${height}`,
+      width: TOPO_SVG_WIDTH,
+      height,
+      role: 'img',
+      'aria-label': `${band.service} 的 Nacos 实例与 Kong targets 映射拓扑`,
+    },
+  );
+  band.rows.forEach((row, index) => {
+    svg.appendChild(svgEl('g', {}, ...topologyRow(row, index)));
+  });
+  if (!band.rows.length) {
+    svg.appendChild(svgEl('line', { class: 'topo-edge topo-edge-none', x1: 8, y1: height / 2, x2: TOPO_SVG_WIDTH - 8, y2: height / 2 }));
+  }
+  return svg;
+}
+
+function topoCountChips(summary) {
+  const chip = (kind, label, count) =>
+    h('span', { class: `topo-count topo-count-${kind}` }, h('span', { class: 'topo-count-dot' }), `${label} ${count}`);
+  const entries = [
+    ['online', '在线', summary.online],
+    ['draining', '摘流', summary.draining],
+    ['drift', '漂移', summary.drift],
+  ];
+  const visible = entries.filter(([, , count]) => count > 0);
+  return h(
+    'span',
+    { class: 'topo-counts' },
+    visible.length ? visible.map(([kind, label, count]) => chip(kind, label, count)) : [chip('online', '在线', 0)],
+  );
+}
+
+function topologyBoundaryNote(band) {
+  if (band.boundary.kind === 'kong-error') {
+    return errorBlock(band.boundary.message || 'Kong 集群不可达或状态异常,当前展示的映射可能不是最新对账结果。', null, 'Kong 侧异常');
+  }
+  const reason = band.boundary.reason ? `(${band.boundary.reason})` : '';
+  return h(
+    'div',
+    { class: 'topo-boundary-note' },
+    icon('info'),
+    h('span', {}, `Nacos 侧暂无可用实例${reason},Kong targets 保持最后已知状态。`),
+  );
+}
+
+function renderTopologyBand(band, disabled) {
+  const issues = topologyIssues(band);
+  return h(
+    'article',
+    { class: 'service-card topo-band' },
+    h(
+      'div',
+      { class: 'service-head' },
+      h(
+        'div',
+        { class: 'service-title' },
+        h('div', { class: 'service-name' }, band.service),
+        h('div', { class: 'service-upstream' }, band.upstream || '—'),
+      ),
+      h('div', { class: 'service-actions' }, badge(disabled ? 'disabled' : band.state), band.boundary ? null : topoCountChips(band.counts)),
+    ),
+    band.boundary
+      ? topologyBoundaryNote(band)
+      : h(
+          'div',
+          { class: 'topo-mapping' },
+          h(
+            'div',
+            { class: 'topo-col-heads' },
+            h('span', { class: 'topo-col-head topo-col-head-left' }, 'Nacos 服务实例'),
+            h('span', { class: 'topo-col-head topo-col-head-right' }, 'Kong targets'),
+          ),
+          h('div', { class: 'topo-svg-wrap' }, topologySvg(band)),
+        ),
+    issues.length
+      ? h(
+          'div',
+          { class: 'topo-issues' },
+          issues.map((issue) =>
+            h('div', { class: `topo-issue topo-issue-${issue.status}` }, icon(issue.status === 'drift' ? 'alert' : 'info', 14), h('code', {}, issue.label), h('span', {}, issue.note)),
+          ),
+        )
+      : null,
+  );
+}
+
+function renderSubscriptionTopology(sub, status, controls) {
+  const topo = buildSubscriptionTopology(status);
+  const disabled = sub ? sub.enabled === false : false;
+  const pollNote = controls.running
+    ? `每 2 秒自动刷新 · 最近更新 ${controls.polledAt ? formatTime(controls.polledAt, false) : '—'}`
+    : '自动刷新已暂停';
+  const toolbar = h(
+    'div',
+    { class: 'panel-toolbar' },
+    h(
+      'div',
+      { class: 'status-summary' },
+      badge(disabled ? 'disabled' : status.state || 'pending'),
+      h('span', { class: 'cell-sub' }, `${topo.summary.services} 个服务`),
+      topoCountChips(topo.summary),
+    ),
+    h(
+      'div',
+      { class: 'table-actions' },
+      (() => {
+        const noteEl = h('span', { class: 'topo-poll-note' }, pollNote);
+        controls.bindPollNote(noteEl);
+        return noteEl;
+      })(),
+      h(
+        'button',
+        { type: 'button', class: 'btn btn-secondary btn-sm', onClick: controls.onTogglePoll },
+        icon(controls.running ? 'x' : 'refresh', 15),
+        controls.running ? '暂停刷新' : '继续刷新',
+      ),
+    ),
+  );
+  const nodes = [toolbar];
+  if (!topo.services.length) {
+    const title = disabled ? '订阅已停用' : '暂无可同步服务';
+    const description = disabled
+      ? '启用订阅后同步器会重新启动,服务发现完成后拓扑会自动出现。'
+      : sub?.discover_all
+        ? '通配符订阅会在下一个发现周期拉取 Nacos 服务列表,发现服务后拓扑自动展示。'
+        : '等待同步器完成首次对账,拓扑视图会在服务发现后展示三层映射。';
+    nodes.push(h('div', { class: 'card' }, emptyState({ iconName: disabled ? 'info' : 'topology', title, description })));
+  } else {
+    nodes.push(
+      h(
+        'div',
+        { class: 'topo-legend' },
+        h('span', { class: 'topo-legend-item topo-count-online' }, h('span', { class: 'topo-count-dot' }), '在线'),
+        h('span', { class: 'topo-legend-item topo-count-draining' }, h('span', { class: 'topo-count-dot' }), '摘流 / 排空'),
+        h('span', { class: 'topo-legend-item topo-count-drift' }, h('span', { class: 'topo-count-dot' }), '漂移 / 缺失'),
+        h('span', { class: 'topo-legend-hint' }, '悬停节点与连线可查看映射详情'),
+      ),
+      topo.services.map((band) => renderTopologyBand(band, disabled)),
     );
   }
   return h('div', { class: 'stack' }, ...nodes);

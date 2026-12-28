@@ -5,6 +5,7 @@ const STATE_LABELS = {
   synced: '已同步',
   pending: '等待中',
   empty: '空结果',
+  draining: '摘流中',
   drained: '已摘除',
   error: '错误',
   unconfigured: '未配置凭据',
