@@ -2,6 +2,21 @@
 
 本文件记录所有对用户有影响的变更。格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## [0.8.0] - 2026-12-28
+
+### Added
+
+- HTTP remote MCP 端点（issue #31）：主应用暴露 `/mcp`（官方 MCP SDK streamable HTTP transport），与 stdio `--mcp` 并存且**共用同一工具面**（16 个工具逐项一致性测试断言）；鉴权与管理 API 同一道 `X-API-Key`（无/错 key 401）；工具调用走本地管理 REST 同层，`.nks-lock` 语义不受影响。README 双语补 Claude Code / Cursor remote MCP 配置示例——团队共享一个常驻实例，无需每人生成 stdio 启动器。
+- 观测增强（issue #47）：新增 `nks.notifications.queue.size` Gauge 与 `nks.notifications.dropped` Counter（告警队列深度与丢弃计数）、`nks.targets.changes` Counter（按 `operation=added|removed|reweighted` 分组）；`nks.reconcile.duration` 启用 P50/P95/P99 分位数（不启用 bucket histogram，控制 series 膨胀）。Grafana dashboard 同步补 4 面板，scrape 测试锁定 Prometheus 渲染名。
+
+### Changed
+
+- CLI 动词注册表化（issue #35）：`ClientModes` 不再硬编码动词表，改为从 picocli 命令树动态派生（`NksCli.topLevelVerbs()`），新增顶层 CLI 命令只改一处注册点；客户端全局选项缺值（如裸 `--server`）在进入 Spring 前拦截，可读错误 + 退出码 2。
+
+### Compatibility
+
+- 无破坏性变更。`/mcp` 默认随主应用可用（受既有 API Key 保护）；新指标为纯新增；CLI/MCP 既有行为回归不变（专项测试断言）。
+
 ## [0.7.0] - 2026-12-28
 
 ### Added
